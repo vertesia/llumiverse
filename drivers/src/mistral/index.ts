@@ -15,6 +15,7 @@ import {
     type JSONObject,
     LlumiverseError,
     type Logger,
+    logMalformedToolArguments,
     MISTRAL_DEFAULT_EMBEDDING_MODEL,
     type MistralTextOptions,
     ModelType,
@@ -24,6 +25,7 @@ import {
     PromptRole,
     type PromptSegment,
     Providers,
+    parseToolArguments,
     ReplayedToolNames,
     readStreamAsBase64,
     stripBase64ImagesFromConversation,
@@ -108,7 +110,11 @@ export class MistralAIDriver extends OpenAICompatibleDriverBase<MistralAIDriverO
         const includeThoughts =
             (options.model_options as TextFallbackOptions | MistralTextOptions | undefined)?.include_thoughts !== false;
         const result = projectMistralContent(message.content, includeThoughts);
-        const tool_use = collectMistralTools(message.toolCalls);
+        const tool_use = collectMistralTools(message.toolCalls, {
+            logger: this.logger,
+            provider: this.provider,
+            model: options.model,
+        });
         const completed = finalizeMistralConversation(conversation, { ...message, role: 'assistant' }, options);
 
         return {
@@ -541,25 +547,37 @@ function appendMistralToolDeltas(
     });
 }
 
-function collectMistralTools(toolCalls: ToolCall[] | null | undefined): ToolUse[] | undefined {
-    const tools = toolCalls?.map((toolCall) => ({
-        id: toolCall.id ?? '',
-        tool_name: toolCall.function.name,
-        tool_input:
-            typeof toolCall.function.arguments === 'string'
-                ? safeJsonParse(toolCall.function.arguments)
-                : (toolCall.function.arguments as JSONObject),
-    }));
+function collectMistralTools(
+    toolCalls: ToolCall[] | null | undefined,
+    log?: { logger: Logger; provider: string; model: string },
+): ToolUse[] | undefined {
+    const tools = toolCalls?.map((toolCall) => {
+        const toolUse: ToolUse = {
+            id: toolCall.id ?? '',
+            tool_name: toolCall.function.name,
+            ...(typeof toolCall.function.arguments === 'string'
+                ? parseToolCallArguments(toolCall.function.arguments)
+                : { tool_input: toolCall.function.arguments as JSONObject }),
+        };
+        if (toolUse.tool_input_error !== undefined && log) {
+            logMalformedToolArguments(log.logger, toolUse, { ...log, streaming: false });
+        }
+        return toolUse;
+    });
     return tools?.length ? tools : undefined;
 }
 
-function safeJsonParse(value: string): JSONObject {
-    try {
-        const parsed = JSON.parse(value) as unknown;
-        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as JSONObject) : {};
-    } catch {
-        return {};
+/**
+ * Arguments that are not valid JSON keep the call, with `tool_input: null`, the raw text and the parser's error.
+ * Valid JSON that is not an object is read as no arguments, as before.
+ */
+function parseToolCallArguments(value: string): Pick<ToolUse, 'tool_input' | 'tool_input_raw' | 'tool_input_error'> {
+    const parsed = parseToolArguments(value);
+    if (parsed.tool_input_error !== undefined) {
+        return { tool_input: null, tool_input_raw: parsed.tool_input_raw, tool_input_error: parsed.tool_input_error };
     }
+    const input = parsed.tool_input;
+    return { tool_input: input && typeof input === 'object' && !Array.isArray(input) ? (input as JSONObject) : {} };
 }
 
 function mapMistralUsage(response: ChatCompletionResponse): ExecutionTokenUsage {

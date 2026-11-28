@@ -22,6 +22,7 @@ import {
     type JSONObject,
     type JSONSchema,
     type Logger,
+    logMalformedToolArguments,
     ModelType,
     normalizeAttachmentMimeType,
     normalizeEmbeddingsOptions,
@@ -30,6 +31,7 @@ import {
     PromptRole,
     type PromptSegment,
     Providers,
+    parseToolArguments,
     ReplayedToolNames,
     readStreamAsBase64,
     stripBase64ImagesFromConversation,
@@ -372,6 +374,7 @@ function prepareOpenAIChatCompletionsReasoning(
 
 export function parseOpenAIChatCompletionsToolCalls(
     toolCalls: OpenAIChatCompletionsResponseChoice['message']['tool_calls'],
+    log?: { logger: Logger | undefined; provider: string; model: string },
 ): ToolUse[] | undefined {
     if (!toolCalls || toolCalls.length === 0) {
         return undefined;
@@ -382,23 +385,35 @@ export function parseOpenAIChatCompletionsToolCalls(
     if (functionCalls.length === 0) {
         return undefined;
     }
-    return functionCalls.map((tc) => ({
-        id: tc.id ?? '',
-        tool_name: tc.function?.name ?? '',
-        tool_input: safeJsonParse(tc.function?.arguments),
-    }));
+    return functionCalls.map((tc) => {
+        const toolUse: ToolUse = {
+            id: tc.id ?? '',
+            tool_name: tc.function?.name ?? '',
+            ...parseToolCallArguments(tc.function?.arguments),
+        };
+        if (toolUse.tool_input_error !== undefined && log) {
+            logMalformedToolArguments(log.logger, toolUse, { ...log, streaming: false });
+        }
+        return toolUse;
+    });
 }
 
-function safeJsonParse(value: string | undefined): JSONObject {
+/**
+ * Arguments that are not valid JSON keep the call, with `tool_input: null`, the raw text and the parser's error.
+ * Valid JSON that is not an object is read as no arguments, as before.
+ */
+function parseToolCallArguments(
+    value: string | undefined,
+): Pick<ToolUse, 'tool_input' | 'tool_input_raw' | 'tool_input_error'> {
     if (typeof value !== 'string') {
-        return {};
+        return { tool_input: {} };
     }
-    try {
-        const parsed = JSON.parse(value) as unknown;
-        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as JSONObject) : {};
-    } catch {
-        return {};
+    const parsed = parseToolArguments(value);
+    if (parsed.tool_input_error !== undefined) {
+        return { tool_input: null, tool_input_raw: parsed.tool_input_raw, tool_input_error: parsed.tool_input_error };
     }
+    const input = parsed.tool_input;
+    return { tool_input: input && typeof input === 'object' && !Array.isArray(input) ? (input as JSONObject) : {} };
 }
 
 function normalizeOpenAIChatCompletionsFinishReason(
@@ -1013,7 +1028,10 @@ export function buildOpenAIChatCompletionsStreamingConversation(
             type: 'function',
             function: {
                 name: t.tool_name,
-                arguments: typeof t.tool_input === 'string' ? t.tool_input : JSON.stringify(t.tool_input ?? {}),
+                arguments:
+                    typeof t.tool_input === 'string'
+                        ? t.tool_input
+                        : (t.tool_input_raw ?? JSON.stringify(t.tool_input ?? {})),
             },
         }));
     }
@@ -1299,6 +1317,7 @@ export abstract class OpenAIChatCompletionsProtocol<DriverT> {
             lastCall?.type === 'function' && !isCompleteCutOffToolArguments(lastCall.function?.arguments)
                 ? message?.tool_calls?.slice(0, -1)
                 : message?.tool_calls,
+            { logger, provider, model: options.model },
         );
         const finish_reason = normalizeOpenAIChatCompletionsFinishReason(choice?.finish_reason, !!tool_use?.length);
         if (message?.refusal || choice?.finish_reason === 'content_filter') {

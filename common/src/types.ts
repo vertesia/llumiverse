@@ -526,7 +526,20 @@ export interface ToolDefinition {
 export interface ToolUse<ParamsT = JSONObject> {
     id: string;
     tool_name: string;
+    /**
+     * The call's arguments. `null` when the model's arguments were not valid JSON; see `tool_input_error`.
+     */
     tool_input: ParamsT | null;
+    /**
+     * Set only when the model's arguments were not valid JSON: the argument text exactly as the model wrote it.
+     * `tool_input` is then `null`, so a tool is never run with invented arguments.
+     */
+    tool_input_raw?: string;
+    /**
+     * Set only when the model's arguments were not valid JSON: the parser's error, without the argument text.
+     * Answer such a call with a tool error naming this message, so the model can call the tool again.
+     */
+    tool_input_error?: string;
     /**
      * Gemini thinking models require thought_signature to be passed back with tool results.
      * This preserves the model's reasoning state during multi-turn tool use.

@@ -28,6 +28,7 @@ import {
     LlumiverseError,
     type LlumiverseErrorContext,
     type Logger,
+    logMalformedToolArguments,
     ModelType,
     normalizeEmbeddingsOptions,
     OPENAI_DEFAULT_EMBEDDING_MODEL,
@@ -39,6 +40,7 @@ import {
     type PromptOptions,
     type PromptSegment,
     Providers,
+    parseToolArguments,
     ReplayedToolNames,
     resolveModelProfile,
     setConversationMeta,
@@ -1181,7 +1183,10 @@ export function buildOpenAIResponsesStreamingConversation(
             type: 'function_call' as const,
             call_id: t.id,
             name: t.tool_name,
-            arguments: typeof t.tool_input === 'string' ? t.tool_input : JSON.stringify(t.tool_input ?? {}),
+            arguments:
+                typeof t.tool_input === 'string'
+                    ? t.tool_input
+                    : (t.tool_input_raw ?? JSON.stringify(t.tool_input ?? {})),
         }));
         conversation = updateConversation(conversation, functionCalls);
     }
@@ -1235,6 +1240,7 @@ function extractOpenAIResponsesCompletion(
         lastCall && !isCompleteCutOffToolArguments(lastCall.arguments)
             ? result.output.filter((item) => item !== lastCall)
             : result.output,
+        { logger: context.logger, provider: context.provider, model: options.model },
     );
     const finish_reason = responseFinishReason(result, tools);
     const refusalDetails = responseRefusalDetails(result);
@@ -1394,7 +1400,10 @@ function createAssistantMessageFromCompletion(completion: Completion): ResponseI
                 type: 'function_call',
                 call_id: t.id,
                 name: t.tool_name,
-                arguments: typeof t.tool_input === 'string' ? t.tool_input : JSON.stringify(t.tool_input ?? {}),
+                arguments:
+                    typeof t.tool_input === 'string'
+                        ? t.tool_input
+                        : (t.tool_input_raw ?? JSON.stringify(t.tool_input ?? {})),
             };
             result.push(functionCall);
         }
@@ -1855,7 +1864,10 @@ function finalizeOpenAIResponsesConversation(
     return processed as ResponseInputItem[];
 }
 
-export function collectTools(output?: OpenAI.Responses.ResponseOutputItem[]): ToolUse<unknown>[] | undefined {
+export function collectTools(
+    output?: OpenAI.Responses.ResponseOutputItem[],
+    log?: { logger: Logger; provider: string; model: string },
+): ToolUse<unknown>[] | undefined {
     if (!output) {
         return undefined;
     }
@@ -1867,11 +1879,17 @@ export function collectTools(output?: OpenAI.Responses.ResponseOutputItem[]): To
             if (!id) {
                 continue;
             }
-            tools.push({
+            const toolUse: ToolUse<unknown> = {
                 id,
                 tool_name: item.name ?? '',
-                tool_input: safeJsonParse(item.arguments),
-            });
+                ...(typeof item.arguments === 'string'
+                    ? parseToolArguments(item.arguments)
+                    : { tool_input: item.arguments }),
+            };
+            if (toolUse.tool_input_error !== undefined && log) {
+                logMalformedToolArguments(log.logger, toolUse, { ...log, streaming: false });
+            }
+            tools.push(toolUse);
         }
     }
     return tools.length > 0 ? tools : undefined;
@@ -2098,17 +2116,6 @@ export function fixOrphanedToolResults(items: ResponseInputItem[]): ResponseInpu
         }
         return true;
     });
-}
-
-function safeJsonParse(value: unknown): unknown {
-    if (typeof value !== 'string') {
-        return value;
-    }
-    try {
-        return JSON.parse(value);
-    } catch {
-        return value;
-    }
 }
 
 function responseTools(
