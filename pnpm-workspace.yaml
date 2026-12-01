@@ -73,10 +73,11 @@ overrides:
   "zod@>=4.0.0 <4.6.6": 4.6.7
   # GHSA-g3hv-75wg-m249: minimatch DoS through globparts amplification, fixed only in 11.0.1.
   # GHSA-3g3m-2fjr-6pw4: glob AbortSignal bypass, fixed only in 14.0.2 (glob 14 uses minimatch 11).
+  # GHSA-qxr8-q827-836c: ignore patterns skip the braceExpandMax limit, fixed in 14.0.6.
   # Only rimraf and glob consume them here, through glob()/globSync() and minimatch(), which
   # glob 14 and minimatch 11 keep; their removals (makeRe, AST, Pattern#isRegExp) are unused.
   "minimatch@<11.0.1": ^11.0.1
-  "glob@>=9.0.0 <14.0.2": ^14.0.2
+  "glob@>=9.0.0 <14.0.6": ^14.0.6
   # GHSA-qv5m-9pm6-hqp3 (WebSocket-upgrade ECONNRESET crash) and GHSA-jpvv-r467-5p4w (backslash path
   # separator bypassing proxy path rules). Reached via @modelcontextprotocol/sdk.
   "@hono/node-server@>=2.0.0 <2.1.6": 2.1.6
