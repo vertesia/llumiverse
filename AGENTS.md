@@ -52,19 +52,19 @@ Prefer sparse, change-scoped verification in llumiverse unless the user explicit
 - TypeScript strict mode with `noUnusedLocals`/`noUnusedParameters` enabled
 - ESM modules with node-next resolution
 - Async patterns:
-  - Use async/await with proper error handling
-  - No floating promises allowed
-  - Always catch and handle exceptions appropriately
+    - Use async/await with proper error handling
+    - No floating promises allowed
+    - Always catch and handle exceptions appropriately
 - Objects: use shorthand notation where applicable
 - Naming conventions:
-  - Unused variables prefix: `_` (e.g., `_unused`)
-  - Line length: 120 characters maximum
-  - Use 4-space indentation
-  - Use single quotes for strings
+    - Unused variables prefix: `_` (e.g., `_unused`)
+    - Line length: 120 characters maximum
+    - Use 4-space indentation
+    - Use single quotes for strings
 - Component patterns: follow existing naming, directory structure and import patterns
 - Type safety:
-  - Always use proper typing - avoid `any` when possible
-  - Use TypeScript utility types where appropriate
+    - Always use proper typing - avoid `any` when possible
+    - Use TypeScript utility types where appropriate
 - Error handling: use proper error types and propagation, especially with async code
 - Formatting: follows `biome.json` in this repository
 
