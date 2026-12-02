@@ -63,6 +63,8 @@ overrides:
   # GHSA-ghv9-86vm-4v8m: command injection on Windows when spawning batch files. Stays on the 7.x
   # line: 8.x is ESM-only and needs Node 22.13.
   "cross-spawn@>=7.0.0 <7.1.0": 7.1.2
+  # GHSA-37g9-w4hg-h9qr: memory exhaustion from automatic pong responses to a ping flood (openai > ws).
+  "ws@>=8.0.0 <8.23.0": 8.23.1
   # GHSA path traversal in sourceMappingURL auto-loading. Reached via vitest > vite > postcss.
   "postcss@<8.5.18": ^8.5.18
   protobufjs@<=7.6.4: 7.6.5
