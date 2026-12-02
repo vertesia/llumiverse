@@ -154,7 +154,7 @@
         "@llumiverse/common": "workspace:*",
         "@llumiverse/core": "workspace:*",
         "@mistralai/mistralai": "^3.5.0",
-        "@openrouter/sdk": "^1.5.111",
+        "@openrouter/sdk": "^1.5.139",
         "@vertesia/api-fetch-client": "^1.5.1",
         "eventsource": "^5.1.5",
         "google-auth-library": "catalog:",
