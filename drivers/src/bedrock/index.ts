@@ -54,6 +54,7 @@ import {
     type HttpTimeoutOptions,
     incrementConversationTurn,
     isBedrockApplicationInferenceProfile,
+    isBedrockErgoModel,
     isEmbeddingModel,
     isOpenAIGptVersionGTE,
     type JSONObject,
@@ -1779,7 +1780,18 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             : undefined;
         const hasSamplingRestriction = claudeThinking.hasSamplingRestriction;
 
-        if (options.model.includes('amazon')) {
+        if (isBedrockErgoModel(options.model)) {
+            // Ergo uses native structured output (outputConfig), never JSON prefill. AWS documents effort only for
+            // its OpenAI-compatible APIs. Verified live: Converse validates `reasoning.effort` (as for GPT and Grok)
+            // and ignores `reasoning_effort` and `reasoningConfig`. Omission keeps the provider default.
+            // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0-coding-tools.html
+            const effort = resolveOpenAIEffort(
+                options.model_options as BedrockConverseOptions | undefined,
+                this.logger,
+                options.model,
+            );
+            additionalField = { ...(effort !== undefined && { reasoning: { effort } }) };
+        } else if (options.model.includes('amazon')) {
             supportsJSONPrefill = novaEffort === undefined || novaEffort === 'none';
             //Titan models also exists but does not support any additional options
             if (options.model.includes('nova')) {
