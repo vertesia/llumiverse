@@ -1,10 +1,6 @@
-import { LlumiverseError, type ToolUse } from '@llumiverse/common';
+import type { ToolUse } from '@llumiverse/common';
 import { describe, expect, test } from 'vitest';
-import {
-    accumulateToolUseChunk,
-    finalizeStreamingToolUse,
-    MalformedStreamingToolArgumentsError,
-} from '../src/CompletionStream.js';
+import { accumulateToolUseChunk, finalizeStreamingToolUse } from '../src/CompletionStream.js';
 
 type StreamingToolUse = ToolUse<unknown> & { _actual_id?: string };
 
@@ -126,24 +122,18 @@ describe('streaming tool_use argument finalization', () => {
         ]);
     });
 
-    test('rejects malformed arguments with a stable non-retryable identity', () => {
+    test('returns a call with malformed arguments with its raw arguments and the parse error', () => {
         const tools: StreamingToolUse[] = [{ id: 'write', tool_name: 'write_artifact', tool_input: '{' }];
 
-        try {
-            finalizeStreamingToolUse(tools, undefined, context);
-            throw new Error('Expected malformed tool input to be rejected');
-        } catch (error: unknown) {
-            expect(LlumiverseError.isLlumiverseError(error)).toBe(true);
-            if (LlumiverseError.isLlumiverseError(error)) {
-                expect(error).toBeInstanceOf(MalformedStreamingToolArgumentsError);
-                expect(error.name).toBe('MalformedStreamingToolArgumentsError');
-                expect(error.message).toContain(
-                    'streamed tool "write_artifact" (finish_reason=unknown, argument_chars=1)',
-                );
-                expect(error.retryable).toBe(false);
-                expect(error.context).toEqual({ ...context, operation: 'stream' });
-            }
-        }
+        expect(finalizeStreamingToolUse(tools, undefined, context)).toEqual([
+            {
+                id: 'write',
+                tool_name: 'write_artifact',
+                tool_input: null,
+                tool_input_raw: '{',
+                tool_input_error: expect.stringMatching(/JSON/),
+            },
+        ]);
     });
 
     test('drops malformed arguments when the provider reports a length stop', () => {

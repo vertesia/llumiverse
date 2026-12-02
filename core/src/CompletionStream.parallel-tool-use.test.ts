@@ -74,7 +74,17 @@ describe('streamed tool calls cut off by a stop', () => {
         ]);
     });
 
-    it('still rejects malformed arguments when the response was not cut off', () => {
-        expect(() => finalizeStreamingToolUse(calls(), 'tool_use', context)).toThrow(/malformed JSON arguments/);
+    it('returns malformed arguments as they are when the response was not cut off', () => {
+        expect(finalizeStreamingToolUse(calls(), 'tool_use', context)).toEqual([
+            complete[0],
+            {
+                id: 'toolu_2',
+                tool_name: 'think',
+                tool_input: null,
+                tool_input_raw: '{"message_to_human":"Plan',
+                tool_input_error: expect.stringMatching(/JSON/),
+            },
+            { id: 'toolu_3', tool_name: 'think', tool_input: {} },
+        ]);
     });
 });

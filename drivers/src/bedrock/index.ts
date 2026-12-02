@@ -54,6 +54,7 @@ import {
     type HttpTimeoutOptions,
     incrementConversationTurn,
     isBedrockApplicationInferenceProfile,
+    isCutOffFinishReason,
     isEmbeddingModel,
     isOpenAIGptVersionGTE,
     type JSONObject,
@@ -64,6 +65,7 @@ import {
     type PromptSegment,
     Providers,
     parseClaudeVersion,
+    parseToolArguments,
     ReplayedToolNames,
     type StatelessExecutionOptions,
     stripBinaryFromConversation,
@@ -332,18 +334,23 @@ function collectBedrockNativeStreamBlock(blocks: Map<number, ContentBlock>, even
     }
 }
 
-function finalizeBedrockNativeBlocks(blocks: Map<number, ContentBlock>): ContentBlock[] {
+function finalizeBedrockNativeBlocks(blocks: Map<number, ContentBlock>, cutOff: boolean): ContentBlock[] {
     return [...blocks.entries()]
         .sort(([left], [right]) => left - right)
         .flatMap(([, block]) => {
             if ('toolUse' in block && block.toolUse && typeof block.toolUse.input === 'string') {
-                try {
-                    return [{ toolUse: { ...block.toolUse, input: JSON.parse(block.toolUse.input) as JSONObject } }];
-                } catch {
-                    // Invalid streamed JSON is not a complete tool call. Do not put it in native
-                    // replay, where it would require a tool_result the workflow cannot produce.
-                    return [];
+                const parsed = parseToolArguments(block.toolUse.input);
+                // On a cut-off response, empty or invalid streamed JSON is not a complete tool call and is dropped
+                // from the result. Do not put it in native replay, where it would require a tool_result the caller
+                // cannot produce.
+                if (cutOff && (parsed.tool_input_error !== undefined || block.toolUse.input.trim() === '')) return [];
+                if (parsed.tool_input_error === undefined) {
+                    return [{ toolUse: { ...block.toolUse, input: parsed.tool_input as JSONObject } }];
                 }
+                // Otherwise the call is returned to the caller, which answers it with a tool error. Converse needs a
+                // JSON document as a replayed call's input, so it is replayed without arguments; the tool error
+                // tells the model what was wrong.
+                return [{ toolUse: { ...block.toolUse, input: {} } }];
             }
             return [block];
         });
@@ -1702,8 +1709,10 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
 
                 const streamingToolBlocks = new Map<number, { id: string; name: string }>();
                 const nativeBlocks = new Map<number, ContentBlock>();
+                let streamStopReason: string | undefined;
                 const transformedStream = transformAsyncIterator(stream, (streamSegment: ConverseStreamOutput) => {
                     collectBedrockNativeStreamBlock(nativeBlocks, streamSegment);
+                    if (streamSegment.messageStop?.stopReason) streamStopReason = streamSegment.messageStop.stopReason;
                     return this.getExtractedStream(
                         streamSegment,
                         conversePrompt,
@@ -1717,7 +1726,13 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                     finalizeConversation: () =>
                         finalizeBedrockConversation(
                             conversation,
-                            { role: 'assistant', content: finalizeBedrockNativeBlocks(nativeBlocks) },
+                            {
+                                role: 'assistant',
+                                content: finalizeBedrockNativeBlocks(
+                                    nativeBlocks,
+                                    isCutOffFinishReason(converseFinishReason(streamStopReason)),
+                                ),
+                            },
                             options,
                         ),
                 });

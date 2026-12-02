@@ -127,7 +127,26 @@ export const ToolUseSchema = z
     .strictObject({
         id: z.string(),
         tool_name: z.string(),
-        tool_input: z.union([JSONObjectSchema, z.null()]),
+        tool_input: z.union([JSONObjectSchema, z.null()]).meta({
+            description:
+                "The call's arguments. `null` when the model's arguments were not valid JSON; see tool_input_error.",
+        }),
+        tool_input_raw: z
+            .string()
+            .meta({
+                description:
+                    "Set only when the model's arguments were not valid JSON: the argument text exactly as the model " +
+                    'wrote it. tool_input is then null, so a tool is never run with invented arguments.',
+            })
+            .optional(),
+        tool_input_error: z
+            .string()
+            .meta({
+                description:
+                    "Set only when the model's arguments were not valid JSON: the parser's error, without the " +
+                    'argument text. Answer such a call with a tool error naming this message.',
+            })
+            .optional(),
         thought_signature: z
             .string()
             .meta({

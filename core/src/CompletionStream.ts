@@ -9,14 +9,20 @@ import {
     type ExecutionTokenUsage,
     isCutOffFinishReason,
     LlumiverseError,
+    type Logger,
     type ToolUse,
 } from '@llumiverse/common';
 import { stripAudioFromCompletion, stripAudioPayloads } from './conversation-utils.js';
 import type { AbstractDriver } from './Driver.js';
 import { DEFAULT_DRIVER_REQUEST_TIMEOUT_MS } from './http-agent.js';
+import { logMalformedToolArguments, parseToolArguments } from './json.js';
 
 type StreamingToolUse = ToolUse<unknown> & { _actual_id?: string };
 
+/**
+ * @deprecated No longer thrown: a streamed call whose arguments are not valid JSON is returned with
+ * `tool_input: null`, `tool_input_raw` and `tool_input_error`. Kept for callers that still reference the class.
+ */
 export class MalformedStreamingToolArgumentsError extends LlumiverseError {
     constructor(
         tool: StreamingToolUse,
@@ -245,15 +251,15 @@ export function leaseCompletionStream<PromptT>(
 export function finalizeStreamingToolUse(
     toolUseArray: StreamingToolUse[] | undefined,
     finishReason: string | undefined,
-    context: { provider: string; model: string },
+    context: { provider: string; model: string; logger?: Logger },
 ): ToolUse<unknown>[] | undefined {
     if (!toolUseArray) return undefined;
     const cutOff = isCutOffFinishReason(finishReason);
     // Calls stream one after another, so only the last one can have been cut off.
     const lastTool = toolUseArray.at(-1);
 
-    const malformedToolIds = new Set<string>();
-    let parseError: unknown;
+    const cutOffTools = new Set<StreamingToolUse>();
+    const malformedTools: StreamingToolUse[] = [];
     for (const tool of toolUseArray) {
         if (tool._actual_id) {
             tool.id = tool._actual_id;
@@ -265,42 +271,48 @@ export function finalizeStreamingToolUse(
             // the response stopped before the last call's first argument fragment arrived.
             if (tool.tool_input.trim() === '') {
                 if (cutOff && tool === lastTool) {
-                    malformedToolIds.add(tool.id);
+                    cutOffTools.add(tool);
                 } else {
                     tool.tool_input = {};
                 }
                 continue;
             }
-            try {
-                tool.tool_input = JSON.parse(tool.tool_input);
-            } catch (error: unknown) {
-                malformedToolIds.add(tool.id);
-                parseError ??= error;
+            const parsed = parseToolArguments(tool.tool_input);
+            if (parsed.tool_input_error !== undefined) {
+                if (cutOff) {
+                    cutOffTools.add(tool);
+                } else {
+                    // Not valid JSON, and not explained by a cut-off: keep the call with the raw text and the
+                    // parser's message, so the caller can answer it with a tool error and the model can call
+                    // again. Never coerce the arguments to {}, which could run a tool with invented arguments.
+                    Object.assign(tool, parsed);
+                    malformedTools.push(tool);
+                }
+                continue;
             }
+            tool.tool_input = parsed.tool_input;
         }
         // Some OpenAI-compatible gateways answer a call cut off before its arguments with `{}`. On a cut-off
         // response, an empty last call is treated as cut off, as when its buffer is empty.
-        if (cutOff && tool === lastTool && !malformedToolIds.has(tool.id) && isEmptyObject(tool.tool_input)) {
-            malformedToolIds.add(tool.id);
+        if (cutOff && tool === lastTool && isEmptyObject(tool.tool_input)) {
+            cutOffTools.add(tool);
         }
     }
 
-    if (malformedToolIds.size === 0) return toolUseArray;
+    for (const tool of malformedTools) {
+        logMalformedToolArguments(context.logger, tool, {
+            provider: context.provider,
+            model: context.model,
+            streaming: true,
+        });
+    }
+
+    if (cutOffTools.size === 0) return toolUseArray;
 
     // The response stopped mid-call. The partial call must not be returned, but other complete calls
     // from the same response remain usable.
-    if (cutOff) {
-        const completeTools = toolUseArray.filter((tool) => !malformedToolIds.has(tool.id));
-        return completeTools.length > 0 ? completeTools : undefined;
-    }
-
-    // Without an explicit length stop, malformed arguments indicate model/provider output that
-    // must be regenerated with feedback. Never coerce them to {}, because that can execute a tool
-    // with invented arguments, and never let Temporal retry the identical opaque activity. The
-    // conversation controller owns one bounded corrective turn with this stable error identity.
-    const malformedTool = toolUseArray.find((tool) => malformedToolIds.has(tool.id));
-    if (!malformedTool) return toolUseArray;
-    throw new MalformedStreamingToolArgumentsError(malformedTool, finishReason, context, parseError);
+    const completeTools = toolUseArray.filter((tool) => !cutOffTools.has(tool));
+    return completeTools.length > 0 ? completeTools : undefined;
 }
 
 /**
@@ -639,7 +651,7 @@ export class DefaultCompletionStream<PromptT = unknown> extends ManagedCompletio
         const toolUseArray = finalizeStreamingToolUse(
             accumulatedToolUse.size > 0 ? Array.from(accumulatedToolUse.values()) : undefined,
             finish_reason,
-            { provider: this.driver.provider, model: this.options.model },
+            { provider: this.driver.provider, model: this.options.model, logger: this.driver.logger },
         );
 
         this.completion = stripAudioFromCompletion({

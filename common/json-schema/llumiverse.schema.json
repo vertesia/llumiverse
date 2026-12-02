@@ -2968,7 +2968,16 @@
                         {
                             "type": "null"
                         }
-                    ]
+                    ],
+                    "description": "The call's arguments. `null` when the model's arguments were not valid JSON; see tool_input_error."
+                },
+                "tool_input_raw": {
+                    "type": "string",
+                    "description": "Set only when the model's arguments were not valid JSON: the argument text exactly as the model wrote it. tool_input is then null, so a tool is never run with invented arguments."
+                },
+                "tool_input_error": {
+                    "type": "string",
+                    "description": "Set only when the model's arguments were not valid JSON: the parser's error, without the argument text. Answer such a call with a tool error naming this message."
                 },
                 "thought_signature": {
                     "type": "string",
