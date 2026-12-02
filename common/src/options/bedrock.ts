@@ -1,5 +1,10 @@
 import type { z } from 'zod';
-import { getBedrockModelKnowledge, getBedrockServiceTiers } from '../capability/bedrock-models.js';
+import {
+    BEDROCK_ERGO_EFFORT_LEVELS,
+    getBedrockModelKnowledge,
+    getBedrockServiceTiers,
+    isBedrockErgoModel,
+} from '../capability/bedrock-models.js';
 import { isMistralLargeGte } from '../capability/mistral.js';
 import type {
     BedrockAI21OptionsSchema,
@@ -416,6 +421,24 @@ export function getBedrockOptions(model: string, option?: ModelOptions, baseMode
                 ],
             };
         } else if (model.includes('amazon')) {
+            if (isBedrockErgoModel(model)) {
+                // Ergo's Converse rejects temperature, topP and stopSequences, so none of them is offered. No effort
+                // default is advertised, so an omitted effort keeps the provider default.
+                const ergoUnsupported = new Set(['temperature', 'top_p', 'stop_sequence']);
+                return {
+                    _option_id: 'bedrock-converse',
+                    options: [
+                        ...baseConverseOptions.filter((item) => !ergoUnsupported.has(item.name)),
+                        {
+                            name: 'effort',
+                            type: OptionType.enum,
+                            enum: Object.fromEntries(BEDROCK_ERGO_EFFORT_LEVELS.map((value) => [value, value])),
+                            description:
+                                'The reasoning effort of the model, which affects the quality and speed of the response',
+                        },
+                    ],
+                };
+            }
             //Titan models also exists but does not support any additional options
             if (model.includes('nova')) {
                 const novaConverseOptions: ModelOptionInfoItem[] = [

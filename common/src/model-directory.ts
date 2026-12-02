@@ -1,6 +1,11 @@
 import { getModelCapabilitiesAnthropic } from './capability/anthropic.js';
 import { getAzureFoundryModelLimits, getModelCapabilitiesAzureFoundry } from './capability/azure_foundry.js';
-import { getBedrockModelCapabilities, getBedrockModelKnowledge } from './capability/bedrock-models.js';
+import {
+    BEDROCK_ERGO_EFFORT_LEVELS,
+    getBedrockModelCapabilities,
+    getBedrockModelKnowledge,
+    isBedrockErgoModel,
+} from './capability/bedrock-models.js';
 import { getMistralModelKnowledge } from './capability/mistral.js';
 import { getModelCapabilitiesOpenAI } from './capability/openai.js';
 import { getModelCapabilitiesVertexAI } from './capability/vertexai.js';
@@ -625,6 +630,7 @@ function getReasoningEffortLevels(model: string, family: string, provider: Provi
     if ((provider === Providers.xai || provider === Providers.bedrock) && family === 'grok') {
         return getGrokReasoningEffortLevels(model);
     }
+    if (provider === Providers.bedrock && isBedrockErgoModel(model)) return BEDROCK_ERGO_EFFORT_LEVELS;
     if (provider === Providers.openrouter) return getOpenRouterReasoningEffortLevels(model, family);
     return undefined;
 }
