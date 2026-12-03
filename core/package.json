@@ -1,6 +1,6 @@
 {
     "name": "@llumiverse/core",
-    "version": "1.7.0-dev",
+    "version": "1.7.0-dev.20261203.162904Z",
     "type": "module",
     "description": "Provide an universal API to LLMs. Support for existing LLMs can be added by writing a driver.",
     "files": [
@@ -81,10 +81,10 @@
         "lru-cache": "^11.5.3",
         "undici": "^7.30.2"
     },
-    "gitHead": "902a175a2ee3064428c4ddf820bbc383a5bef94d",
+    "gitHead": "6eda759d5dcb8c4505333b480a734e9448c21176",
     "releaseIdentity": {
-        "source_sha": "902a175a2ee3064428c4ddf820bbc383a5bef94d",
+        "source_sha": "6eda759d5dcb8c4505333b480a734e9448c21176",
         "dependency_sha": "",
-        "lock_sha256": "ad364710bbdeca3205eee993d6ce77a6821e1e8c69732f16c9653ca45a7303db"
+        "lock_sha256": "b756ec3bb96090ec19f18a85978df7b933fb6ea178f68c04412222082fbdcb8e"
     }
 }
