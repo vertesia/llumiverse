@@ -152,6 +152,8 @@ describe('legacy Converse: DeepSeek tool-call marker', () => {
         }));
         const driver = new BedrockDriver({ region: 'us-east-1' });
         Object.defineProperty(driver, 'getExecutor', { value: () => ({ converseStream, destroy: vi.fn() }) });
+        // Skip the model-metadata lookup that decides whether to stream; it would call AWS.
+        Object.defineProperty(driver, 'canStream', { value: async () => true });
 
         const stream = await driver.stream([{ role: PromptRole.user, content: 'Weather in Rome?' }], {
             model: MODEL,

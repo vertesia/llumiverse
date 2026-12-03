@@ -7,7 +7,6 @@ import type { ContentBlock } from '@aws-sdk/client-bedrock-runtime';
  */
 export const DEEPSEEK_TOOL_CALL_MARKER = '<｜DSML｜function_calls';
 
-const TRAILING_MARKERS = /(?:\s*<｜DSML｜function_calls)+\s*$/u;
 const WHITESPACE = /\s/u;
 
 /** Whether the model is a DeepSeek model, the only family that leaks this marker. */
@@ -17,7 +16,8 @@ export function leaksDeepSeekToolCallMarker(model: string): boolean {
 
 /** Removes leaked tool-call markers, and the whitespace before them, from the end of a text block. */
 export function stripDeepSeekToolCallMarker(text: string): string {
-    return text.replace(TRAILING_MARKERS, '');
+    const run = trailingRun(text, text.length);
+    return run.hasMarker ? text.slice(0, run.start) : text;
 }
 
 /** Strips leaked markers from an assistant message's text blocks, dropping blocks that held only a marker. */
@@ -65,19 +65,29 @@ export class DeepSeekToolCallMarkerFilter {
 
 /**
  * Where the held suffix starts: a partial marker at the end, and every marker and whitespace character before it.
- * Trailing whitespace is held even without a marker, because a marker may still follow in the next delta. Scans
- * backwards, so a long whitespace run costs one pass rather than one regex attempt per character.
+ * Trailing whitespace is held even without a marker, because a marker may still follow in the next delta.
  */
 function heldSuffixStart(text: string): number {
     const lastOpen = text.lastIndexOf('<');
-    let start = lastOpen !== -1 && DEEPSEEK_TOOL_CALL_MARKER.startsWith(text.slice(lastOpen)) ? lastOpen : text.length;
+    const end = lastOpen !== -1 && DEEPSEEK_TOOL_CALL_MARKER.startsWith(text.slice(lastOpen)) ? lastOpen : text.length;
+    return trailingRun(text, end).start;
+}
+
+/**
+ * The run of whitespace and whole markers that ends at `end`. Scans backwards in one pass: an end-anchored regex
+ * would retry from every position of a long whitespace run.
+ */
+function trailingRun(text: string, end: number): { start: number; hasMarker: boolean } {
+    let start = end;
+    let hasMarker = false;
     for (;;) {
         if (start > 0 && WHITESPACE.test(text[start - 1])) {
             start--;
-        } else if (text.endsWith(DEEPSEEK_TOOL_CALL_MARKER, start) && start >= DEEPSEEK_TOOL_CALL_MARKER.length) {
+        } else if (start >= DEEPSEEK_TOOL_CALL_MARKER.length && text.endsWith(DEEPSEEK_TOOL_CALL_MARKER, start)) {
             start -= DEEPSEEK_TOOL_CALL_MARKER.length;
+            hasMarker = true;
         } else {
-            return start;
+            return { start, hasMarker };
         }
     }
 }
