@@ -347,7 +347,8 @@ function getRuntimeToolSupport(model: string): Pick<ModelCapabilities, 'tool_sup
         streaming = false;
     } else if (model.startsWith('deepseek.') && !model.includes('deepseek.r1')) {
         toolSupport = true;
-        streaming = false;
+        // Verified live: ConverseStream returns DeepSeek V3.2 tool calls as toolUse blocks.
+        streaming = isFamilyVersionGte(model, 'deepseek.v', 3, 2);
     } else if (model.startsWith('openai.gpt-') || model.startsWith('xai.grok-')) {
         toolSupport = true;
         streaming = true;
