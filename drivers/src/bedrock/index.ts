@@ -59,6 +59,7 @@ import {
     type JSONObject,
     LlumiverseError,
     type LlumiverseErrorContext,
+    type Logger,
     type ModelOptions,
     type NovaCanvasOptions,
     type PromptSegment,
@@ -114,6 +115,12 @@ import {
     shouldIncludeSchemaInConversePrompt,
     supportsConverseOutputConfig,
 } from './converse.js';
+import {
+    DeepSeekToolCallMarkerFilter,
+    leaksDeepSeekToolCallMarker,
+    stripDeepSeekToolCallMarker,
+    stripDeepSeekToolCallMarkers,
+} from './deepseek-tool-marker.js';
 import { generateBedrockEmbeddings } from './embeddings.js';
 import { formatNovaImageGenerationPayload, NovaImageGenerationTaskType } from './nova-image-payload.js';
 import { forceUploadFile } from './s3.js';
@@ -347,6 +354,21 @@ function finalizeBedrockNativeBlocks(blocks: Map<number, ContentBlock>): Content
             }
             return [block];
         });
+}
+
+/**
+ * Compatibility exception for DeepSeek on Converse: Bedrock returns the tool call as a toolUse block but leaves the
+ * model's opening tool-call token at the end of the text before it. Removing it keeps the token out of the replayed
+ * conversation, where the model would otherwise see it next to Bedrock's own rendering of the same call. A marker
+ * with no toolUse beside it is a call Bedrock could not parse, so that case is logged.
+ */
+function stripLeakedDeepSeekToolCallMarkers(content: ContentBlock[], model: string, logger: Logger): ContentBlock[] {
+    if (!leaksDeepSeekToolCallMarker(model)) return content;
+    const stripped = stripDeepSeekToolCallMarkers(content);
+    if (stripped !== content && !content.some((block) => block.toolUse)) {
+        logger.warn({ model }, '[Bedrock] DeepSeek wrote a tool-call marker without a parsed tool call');
+    }
+    return stripped;
 }
 
 function withBedrockRuntimeScope<T>(iterable: AsyncIterable<T>, scope: BedrockRuntimeExecutorScope): AsyncIterable<T> {
@@ -1141,7 +1163,11 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             for (const content of result.output.message.content) {
                 // Get text output
                 if (content.text) {
-                    resultText += content.text;
+                    // DeepSeek compatibility exception: see stripLeakedDeepSeekToolCallMarkers.
+                    resultText +=
+                        options && leaksDeepSeekToolCallMarker(options.model)
+                            ? stripDeepSeekToolCallMarker(content.text)
+                            : content.text;
                 } else if (content.reasoningContent) {
                     // Encrypted redactedContent belongs only in native conversation replay, never visible output.
                     // Extract reasoning content if include_thoughts is true, or if it's a
@@ -1186,6 +1212,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         options?: ExecutionOptions,
         streamingToolBlocks?: Map<number, { id: string; name: string }>,
         requestId?: string,
+        markerFilter?: DeepSeekToolCallMarkerFilter,
     ): CompletionChunkObject {
         let output: string = '';
         let reasoning: string = '';
@@ -1226,7 +1253,9 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                     tool_use = [{ id: toolBlock.id, tool_name: '', tool_input: delta.toolUse.input }];
                 }
             } else if (delta?.text) {
-                output = delta.text;
+                output = markerFilter
+                    ? markerFilter.push(result.contentBlockDelta.contentBlockIndex ?? -1, delta.text)
+                    : delta.text;
             } else if (delta?.reasoningContent && shouldIncludeThoughts) {
                 if (delta.reasoningContent.text) {
                     reasoning = delta.reasoningContent.text;
@@ -1250,6 +1279,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             // Clean up tool block tracking entry
             const blockIndex = result.contentBlockStop.contentBlockIndex ?? -1;
             streamingToolBlocks?.delete(blockIndex);
+            if (markerFilter) output = markerFilter.stop(blockIndex);
             // Add minimal spacing for reasoning blocks if not already present
             if (reasoning && !reasoning.endsWith('\n\n') && shouldIncludeThoughts) {
                 reasoning += '\n\n';
@@ -1258,6 +1288,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
 
         if (result.messageStop) {
             stop_reason = result.messageStop.stopReason ?? '';
+            if (markerFilter) output += markerFilter.flush();
             if (options?.model.toLowerCase().includes('claude')) {
                 logClaudeTruncation(this.logger, stop_reason, { provider: this.provider, model: options.model });
             }
@@ -1531,7 +1562,11 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             executorScope.close();
         }
 
-        const assistantMsg = res.output?.message ?? { content: [], role: 'assistant' };
+        const responseMsg = res.output?.message ?? { content: [], role: 'assistant' };
+        const assistantMsg = {
+            ...responseMsg,
+            content: stripLeakedDeepSeekToolCallMarkers(responseMsg.content ?? [], options.model, this.logger),
+        };
         const processedConversation = finalizeBedrockConversation(conversation, assistantMsg, options);
 
         let tool_use: ToolUse<unknown>[] | undefined;
@@ -1702,6 +1737,10 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
 
                 const streamingToolBlocks = new Map<number, { id: string; name: string }>();
                 const nativeBlocks = new Map<number, ContentBlock>();
+                // DeepSeek compatibility exception: see stripLeakedDeepSeekToolCallMarkers.
+                const markerFilter = leaksDeepSeekToolCallMarker(options.model)
+                    ? new DeepSeekToolCallMarkerFilter()
+                    : undefined;
                 const transformedStream = transformAsyncIterator(stream, (streamSegment: ConverseStreamOutput) => {
                     collectBedrockNativeStreamBlock(nativeBlocks, streamSegment);
                     return this.getExtractedStream(
@@ -1710,6 +1749,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                         options,
                         streamingToolBlocks,
                         res.$metadata?.requestId,
+                        markerFilter,
                     );
                 });
                 const scoped = withBedrockRuntimeScope(transformedStream, executorScope);
@@ -1717,7 +1757,14 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                     finalizeConversation: () =>
                         finalizeBedrockConversation(
                             conversation,
-                            { role: 'assistant', content: finalizeBedrockNativeBlocks(nativeBlocks) },
+                            {
+                                role: 'assistant',
+                                content: stripLeakedDeepSeekToolCallMarkers(
+                                    finalizeBedrockNativeBlocks(nativeBlocks),
+                                    options.model,
+                                    this.logger,
+                                ),
+                            },
                             options,
                         ),
                 });
