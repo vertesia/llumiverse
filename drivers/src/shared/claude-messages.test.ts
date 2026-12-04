@@ -1,10 +1,11 @@
-import { AnthropicError, APIError } from '@anthropic-ai/sdk/error';
+import { AnthropicError, APIError, RetryableError } from '@anthropic-ai/sdk/error';
 import type { MessageParam } from '@anthropic-ai/sdk/resources/messages.js';
 import { type DataSource, type ExecutionOptions, PromptRole, type PromptSegment } from '@llumiverse/core';
 import { describe, expect, it, vi } from 'vitest';
 import {
     anthropicUsageToTokenUsage,
     buildClaudeStreamingConversation,
+    ClaudeInvalidRequestError,
     ClaudeStreamError,
     claudeServiceTier,
     formatAnthropicLlumiverseError,
@@ -928,6 +929,38 @@ describe('isClaudeErrorRetryable', () => {
     it('does not retry a mid-stream invalid request', () => {
         expect(isClaudeErrorRetryable(new Error('bad'), undefined, 'invalid_request_error')).toBe(false);
     });
+
+    it.each([
+        ['rate_limit_error', true],
+        ['timeout_error', true],
+        ['conflict_error', true],
+        ['authentication_error', false],
+        ['billing_error', false],
+        ['permission_error', false],
+        ['not_found_error', false],
+        ['memory_precondition_failed_error', undefined],
+    ] as const)('classifies a mid-stream %s as retryable: %s', (type, expected) => {
+        const error = new APIError(
+            undefined,
+            { type: 'error', error: { type, message: 'm' } },
+            undefined,
+            new Headers(),
+        );
+        expect(isClaudeErrorRetryable(error, undefined, type)).toBe(expected);
+    });
+
+    it('leaves an error type the API does not document unclassified', () => {
+        expect(isClaudeErrorRetryable(new Error('m'), undefined, 'toString')).toBeUndefined();
+    });
+
+    it("honours the SDK's RetryableError, which opts into a retry", () => {
+        const formatted = formatAnthropicLlumiverseError(new RetryableError('try again'), {
+            provider: 'anthropic',
+            model: 'claude-sonnet-5-5',
+            operation: 'execute',
+        });
+        expect(formatted.retryable).toBe(true);
+    });
 });
 
 describe('streamClaudeCompletion errors', () => {
@@ -1163,12 +1196,44 @@ describe('Claude tool result attachments the model cannot read', () => {
         ]);
     });
 
+    it.each([
+        [
+            'an unsupported image type',
+            [{ role: PromptRole.user, content: 'Look', files: [fileSource('a.bmp', 'image/bmp')] }],
+        ],
+        ['a tool result without a tool use ID', [{ role: PromptRole.tool, content: 'result' }]],
+    ] as [string, PromptSegment[]][])('refuses %s as an invalid request', async (_name, segments) => {
+        await expect(formatClaudePrompt(segments, { model: 'claude-sonnet-5-5' })).rejects.toBeInstanceOf(
+            ClaudeInvalidRequestError,
+        );
+    });
+
+    it('refuses a tool whose input schema is not an object as an invalid request', () => {
+        const options = {
+            model: 'claude-sonnet-5-5',
+            tools: [{ name: 'lookup', description: 'Look up', input_schema: { type: 'string' } }],
+        } as unknown as ExecutionOptions;
+        expect(() => getClaudePayload(options, { messages: [] })).toThrow(ClaudeInvalidRequestError);
+    });
+
     it('still refuses audio uploaded by the user, who can act on the error', async () => {
-        await expect(
-            formatClaudePrompt(
-                [{ role: PromptRole.user, content: 'Listen', files: [fileSource('memo.wav', 'audio/wav')] }],
-                { model: 'claude-sonnet-5-5' },
-            ),
-        ).rejects.toThrow('Claude does not support audio input');
+        const error = await formatClaudePrompt(
+            [{ role: PromptRole.user, content: 'Listen', files: [fileSource('memo.wav', 'audio/wav')] }],
+            { model: 'claude-sonnet-5-5' },
+        ).catch((err: unknown) => err);
+        expect(error).toBeInstanceOf(ClaudeInvalidRequestError);
+        expect((error as Error).message).toContain('Claude does not support audio input');
+
+        // Classified as the API's own 400 invalid_request_error: retrying the same input can never succeed.
+        const formatted = formatAnthropicLlumiverseError(error, {
+            provider: 'vertexai',
+            model: 'claude-sonnet-5-5',
+            operation: 'execute',
+        });
+        expect(formatted.retryable).toBe(false);
+        expect(formatted.code).toBe(400);
+        expect(formatted.message).toBe(
+            '[vertexai] invalid_request_error: [400] Claude does not support audio input; supply a transcript instead',
+        );
     });
 });
