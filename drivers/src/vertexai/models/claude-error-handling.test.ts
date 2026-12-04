@@ -14,6 +14,7 @@ import {
 import { LlumiverseError } from '@llumiverse/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { exposePrivate } from '../../../test/__helpers__/test-utils.js';
+import { ClaudeInvalidRequestError } from '../../shared/claude-messages.js';
 import type { VertexAIDriver } from '../index.js';
 import { ClaudeModelDefinition } from './claude.js';
 
@@ -69,6 +70,20 @@ describe('ClaudeModelDefinition Error Handling', () => {
             expect(error.message).toContain('req_test_123');
             expect(error.name).toBe('BadRequestError');
             expect(error.retryable).toBe(false);
+        });
+
+        it('reports a request Claude cannot express as a non-retryable 400, as the API would', () => {
+            const error = modelDef.formatLlumiverseError(
+                driver,
+                new ClaudeInvalidRequestError('Claude does not support audio input; supply a transcript instead'),
+                { provider: 'vertexai', model: 'claude-haiku-4-5', operation: 'execute' },
+            );
+
+            expect(error).toBeInstanceOf(LlumiverseError);
+            expect(error.code).toBe(400);
+            expect(error.retryable).toBe(false);
+            expect(error.name).toBe('ClaudeInvalidRequestError');
+            expect(error.message).toContain('invalid_request_error');
         });
 
         it('should handle RateLimitError as retryable', () => {

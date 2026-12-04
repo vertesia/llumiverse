@@ -27,6 +27,7 @@ import type {
 } from '@anthropic-ai/sdk/resources/index.js';
 import type { MessageStreamParams } from '@anthropic-ai/sdk/resources/index.mjs';
 import type { MessageCreateParamsBase, RawMessageStreamEvent, Tool } from '@anthropic-ai/sdk/resources/messages.js';
+import type { ErrorResponse, ErrorType, InvalidRequestErrorObject } from '@anthropic-ai/sdk/resources/shared.js';
 import {
     AGENT_PROMPT_CACHE_KEY_PREFIX,
     getClaudeMaxTokensLimit,
@@ -593,7 +594,7 @@ async function collectFileBlocks(
         const mimeType = normalizeAttachmentMimeType(file.mime_type);
         if (mimeType.startsWith('image/')) {
             if (!isClaudeImageType(mimeType)) {
-                throw new Error(`Unsupported image type: ${file.mime_type}`);
+                throw new ClaudeInvalidRequestError(`Unsupported image type: ${file.mime_type}`);
             }
             contentBlocks.push({
                 type: 'image',
@@ -604,7 +605,7 @@ async function collectFileBlocks(
                 },
             } satisfies ImageBlockParam);
         } else if (mimeType.startsWith('audio/')) {
-            throw new Error('Claude does not support audio input; supply a transcript instead');
+            throw new ClaudeInvalidRequestError('Claude does not support audio input; supply a transcript instead');
         } else if (mimeType.startsWith('video/')) {
             logger?.warn(
                 {
@@ -716,7 +717,7 @@ export async function formatClaudePrompt(
 
         if (segment.role === PromptRole.tool) {
             if (!segment.tool_use_id) {
-                throw new Error('Tool prompt segment must have a tool use ID');
+                throw new ClaudeInvalidRequestError('Tool prompt segment must have a tool use ID');
             }
             // A stored tool result is replayed on every later turn: an attachment Claude rejects (audio, bmp, …)
             // becomes a note instead of failing the request.
@@ -1137,7 +1138,7 @@ export function getClaudePayload(
     if (options.tools) {
         for (const tool of options.tools) {
             if (tool.input_schema.type !== 'object') {
-                throw new Error(
+                throw new ClaudeInvalidRequestError(
                     `Tool "${tool.name}" has invalid input_schema.type: expected "object", got "${tool.input_schema.type}"`,
                 );
             }
@@ -1934,6 +1935,22 @@ function errorClassNames(error: unknown): Set<string> {
     return names;
 }
 
+/**
+ * A request the Messages API cannot express, such as audio, which no `ContentBlockParam` carries. It is raised while
+ * the request is built, so it is never sent, and carries the answer the API gives such a request: a 400
+ * `invalid_request_error`. {@link formatAnthropicLlumiverseError} classifies it as it would that response.
+ */
+export class ClaudeInvalidRequestError extends AnthropicError {
+    readonly status = 400;
+    readonly error: ErrorResponse & { error: InvalidRequestErrorObject };
+
+    constructor(message: string) {
+        super(message);
+        this.name = 'ClaudeInvalidRequestError';
+        this.error = { type: 'error', request_id: null, error: { type: 'invalid_request_error', message } };
+    }
+}
+
 /** Whether an error comes from any copy of the Anthropic SDK. */
 export function isAnthropicSdkError(error: unknown): error is AnthropicError {
     return error instanceof AnthropicError || errorClassNames(error).has('AnthropicError');
@@ -1957,13 +1974,25 @@ export function formatAnthropicLlumiverseError(error: unknown, context: Llumiver
             error.name,
         );
     }
+    if (error instanceof ClaudeInvalidRequestError) {
+        const errorType = error.error.error.type;
+        return new LlumiverseError(
+            `[${context.provider}] ${errorType}: [${error.status}] ${error.message}`,
+            isClaudeErrorRetryable(error, error.status, errorType),
+            context,
+            error,
+            error.status,
+            error.name,
+        );
+    }
     if (isAnthropicSdkError(error) && !isAnthropicApiError(error)) {
         // Client-side SDK error (e.g. "Streaming is required for operations that may take longer than 10 minutes").
-        // These are structural/configuration errors — retrying will never succeed.
+        // These are structural/configuration errors that never succeed on retry, except the SDK's RetryableError,
+        // which opts into one.
         const errorName = error.constructor?.name || 'AnthropicError';
         return new LlumiverseError(
             `[${context.provider}] ${error.message}`,
-            false,
+            isClaudeErrorRetryable(error, undefined, undefined) ?? false,
             context,
             error,
             undefined,
@@ -2009,6 +2038,26 @@ export function formatAnthropicLlumiverseError(error: unknown, context: Llumiver
     );
 }
 
+/**
+ * Retryability of each error `type` the API documents, for an error event raised mid-stream, which carries no HTTP
+ * status. Each follows the status the API sends that type with, and the SDK's retry rule for that status. The memory
+ * tool's precondition and path errors depend on state the caller controls, so they stay unclassified.
+ */
+const claudeErrorTypeRetryable: Record<ErrorType, boolean | undefined> = {
+    invalid_request_error: false, // 400
+    authentication_error: false, // 401
+    billing_error: false, // 402
+    permission_error: false, // 403
+    not_found_error: false, // 404
+    conflict_error: true, // 409, which the SDK retries (lock timeouts)
+    rate_limit_error: true, // 429
+    api_error: true, // 500
+    timeout_error: true, // 504
+    overloaded_error: true, // 529
+    memory_precondition_failed_error: undefined,
+    memory_path_conflict_error: undefined,
+};
+
 export function isClaudeErrorRetryable(
     error: unknown,
     httpStatusCode: number | undefined,
@@ -2024,6 +2073,7 @@ export function isClaudeErrorRetryable(
     const names = errorClassNames(error);
     const classes = names.has('AnthropicError') ? names : new Set<string>();
 
+    if (classes.has('RetryableError')) return true;
     if (classes.has('APIUserAbortError')) return false;
     if (classes.has('RateLimitError')) return true;
     if (classes.has('InternalServerError')) return true;
@@ -2036,7 +2086,9 @@ export function isClaudeErrorRetryable(
     if (classes.has('UnprocessableEntityError')) return false;
     if (errorType === 'invalid_request_error') return false;
     // A mid-stream error event has a type but no HTTP status.
-    if (httpStatusCode === undefined && (errorType === 'overloaded_error' || errorType === 'api_error')) return true;
+    if (httpStatusCode === undefined && errorType && Object.hasOwn(claudeErrorTypeRetryable, errorType)) {
+        return claudeErrorTypeRetryable[errorType as ErrorType];
+    }
     if (httpStatusCode !== undefined) {
         if (httpStatusCode === 429 || httpStatusCode === 408 || httpStatusCode === 529) return true;
         if (httpStatusCode >= 500 && httpStatusCode < 600) return true;
