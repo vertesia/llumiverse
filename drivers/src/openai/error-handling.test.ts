@@ -979,6 +979,50 @@ describe('OpenAIResponsesDriverBase Error Handling', () => {
             ).toBe(false);
         });
 
+        it('should classify exhausted credits as non-retryable even when the SDK reports a rate limit', () => {
+            const rateLimitError = new RateLimitError(
+                429,
+                { code: 'credit_balance_exhausted', message: 'You have no credits remaining' },
+                'You have no credits remaining',
+                new Headers(),
+            );
+
+            expect(
+                exposePrivate<OpenAIResponsesDriverBaseInternals>(driver).isOpenAIErrorRetryable(
+                    rateLimitError,
+                    429,
+                    'credit_balance_exhausted',
+                    undefined,
+                ),
+            ).toBe(false);
+            expect(
+                exposePrivate<OpenAIResponsesDriverBaseInternals>(driver).isOpenAIErrorRetryable(
+                    new APIError(429, {}, 'Error', new Headers()),
+                    429,
+                    'credit_balance_exhausted',
+                    undefined,
+                ),
+            ).toBe(false);
+        });
+
+        it('should keep an ordinary rate limit retryable', () => {
+            const rateLimitError = new RateLimitError(
+                429,
+                { code: 'rate_limit_exceeded', message: 'Rate limit reached' },
+                'Rate limit reached',
+                new Headers(),
+            );
+
+            expect(
+                exposePrivate<OpenAIResponsesDriverBaseInternals>(driver).isOpenAIErrorRetryable(
+                    rateLimitError,
+                    429,
+                    'rate_limit_exceeded',
+                    undefined,
+                ),
+            ).toBe(true);
+        });
+
         it('should classify error types correctly', () => {
             const apiError = new APIError(undefined, {}, 'Error', new Headers());
 
