@@ -40,10 +40,15 @@ export interface OpenAIConversationMeta extends ConversationMeta {
 }
 
 /**
- * Providers whose Responses endpoint is known to accept `additional_tools` items. OpenAI documents them; other hosts
+ * Providers whose Responses endpoint accepts `additional_tools` items: OpenAI documents them, and Microsoft Foundry and
+ * Amazon Bedrock (Mantle) accepted them for GPT-5.5 and GPT-6 agents in testing. Azure OpenAI resources and other hosts
  * of the Responses API receive `tools` as requested until they are verified.
  */
-const TOOL_CHANGE_PROVIDERS: ReadonlySet<string> = new Set([Providers.openai]);
+const TOOL_CHANGE_PROVIDERS: ReadonlySet<string> = new Set([
+    Providers.openai,
+    Providers.azure_foundry,
+    Providers.bedrock_mantle,
+]);
 
 /**
  * Whether a request tracks tool changes. OpenAI documents `additional_tools` alongside tool search, which GPT-5.4 and

@@ -243,8 +243,8 @@ describe('OpenAI tool changes', () => {
             ['gpt-4.1', Providers.openai],
             ['o3', Providers.openai],
             ['gpt-6-luna', Providers.azure_openai],
-            ['deployment::gpt-6-luna', Providers.azure_foundry],
-            ['openai.gpt-6-luna', Providers.bedrock_mantle],
+            ['gpt-6-luna', Providers.openai_compatible],
+            ['openai.gpt-5.3', Providers.bedrock_mantle],
         ])('sends %s on %s the requested tools', async (model, provider) => {
             const { requests, conversation: stored } = await conversation([
                 { tools: [fetch], model, provider },
@@ -257,10 +257,16 @@ describe('OpenAI tool changes', () => {
             expect(toolState(stored)).toBeUndefined();
         });
 
-        it.each(['gpt-5.4', 'gpt-6.2-astra', 'gpt-7'])('tracks tool changes on %s', async (model) => {
+        it.each([
+            ['gpt-5.4', Providers.openai],
+            ['gpt-6.2-astra', Providers.openai],
+            ['gpt-7', Providers.openai],
+            ['deployment::gpt-6-luna', Providers.azure_foundry],
+            ['openai.gpt-5.5', Providers.bedrock_mantle],
+        ])('tracks tool changes on %s on %s', async (model, provider) => {
             const { requests } = await conversation([
-                { tools: [fetch], model },
-                { tools: [fetch, search], model },
+                { tools: [fetch], model, provider },
+                { tools: [fetch, search], model, provider },
             ]);
             expect(toolNames(requests[1])).toEqual(['fetch']);
             expect(additions(requests[1].input)).toEqual([['search']]);
