@@ -948,7 +948,7 @@ describe('OpenAI Responses reasoning', () => {
         }
     });
 
-    it('keeps the explicit breakpoint mode when a GPT-5.6+ cache_ttl is set', async () => {
+    it('keeps the default implicit mode for an agent conversation when a GPT-5.6+ cache_ttl is set', async () => {
         const create = vi.fn(async (_request: unknown) => response());
         const driver = new TestResponsesDriver(create);
         const options = {
@@ -970,7 +970,8 @@ describe('OpenAI Responses reasoning', () => {
         );
 
         const request = create.mock.calls[0][0] as Record<string, unknown>;
-        expect(request.prompt_cache_options).toEqual({ mode: 'explicit', ttl: '12h' });
+        expect(request.prompt_cache_options).toEqual({ ttl: '12h' });
+        expect(JSON.stringify(request.input)).not.toContain('prompt_cache_breakpoint');
     });
 
     it.each([
