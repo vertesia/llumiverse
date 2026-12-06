@@ -283,6 +283,83 @@ describe('Claude agent prompt caching', () => {
         },
     );
 
+    // 24 unlocked tools put the unlock request's tail more than 20 blocks past the previous request's entry.
+    // Only inline tool changes here: on platforms that change tools by reference, a tool first offered mid-run is
+    // appended to `tools` on this release line, which has no standby tool declarations.
+    it.each(['anthropic'].flatMap((provider) => [2, 24].map((count) => ({ provider, count }))))(
+        'caches the tools a skill unlocks on the unlock request, and reads them on the next ($provider, $count tools)',
+        async ({ provider, count }) => {
+            const model = 'claude-sonnet-5-5';
+            const tool = (name: string) => ({
+                name,
+                description: `The ${name} tool.`,
+                input_schema: { type: 'object' as const, properties: {} },
+            });
+            const loaded = [tool('learn_search')];
+            const unlocked = Array.from({ length: count }, (_, index) => tool(`unlocked_${index}`));
+            const payloads: Payload[] = [];
+            let conversation: unknown;
+            let prompt: ClaudePrompt = {
+                system: [{ type: 'text', text: 'You are a test agent.' }],
+                messages: [{ role: 'user', content: [{ type: 'text', text: 'Find the contract.' }] }],
+            };
+            const calls = ['learn_search', 'unlocked_0', 'unlocked_1'];
+            for (const [request, name] of calls.entries()) {
+                const response = assistantMessage(
+                    model,
+                    [
+                        { type: 'thinking', thinking: `plan ${request}`, signature: `sig-${request}` },
+                        { type: 'tool_use', id: `call-${request}`, name, input: {} },
+                    ],
+                    'tool_use',
+                );
+                const stream = vi.fn((_payload: Payload) => claudeSdkStream([], response));
+                const completion = await executeClaudeCompletion(
+                    { messages: { stream } } as never,
+                    prompt,
+                    {
+                        model,
+                        prompt_cache_key: 'agent-skill-unlock',
+                        model_options: { effort: 'low' } as never,
+                        tools: request === 0 ? loaded : [...loaded, ...unlocked],
+                        conversation,
+                    },
+                    undefined,
+                    provider,
+                );
+                payloads.push(stream.mock.calls[0][0]);
+                conversation = completion.conversation;
+                prompt = {
+                    messages: [
+                        {
+                            role: 'user',
+                            content: [
+                                { type: 'tool_result', tool_use_id: `call-${request}`, content: `result ${request}` },
+                            ],
+                        },
+                    ],
+                };
+            }
+
+            // The unlock request ends with the tool-change system message: its last block carries the tail marker,
+            // so the tools it adds are written with the rest of the request. The turn before it is marked too.
+            const unlock = payloads[1];
+            const lastMessage = unlock.messages.at(-1) as MessageParam;
+            expect(lastMessage.role).toBe('system');
+            const lastBlocks = lastMessage.content as { type: string; cache_control?: unknown }[];
+            expect(lastBlocks.map((block) => block.type)).toEqual(Array(count).fill('tool_addition'));
+            expect(lastBlocks.at(-1)?.cache_control).toBeDefined();
+            const beforeChange = (unlock.messages.at(-2) as MessageParam).content as { cache_control?: unknown }[];
+            expect(beforeChange.at(-1)?.cache_control).toBeDefined();
+            expect(markers(unlock)).toHaveLength(3);
+
+            // The unlock request reads the whole previous request, and the next one reads the whole unlock request.
+            const reads = simulateCache(payloads);
+            expect(reads[1]).toBe(cachedBlocks(payloads[0]).length - 1);
+            expect(reads[2]).toBe(cachedBlocks(unlock).length - 1);
+        },
+    );
+
     it('keeps heartbeats in a cached conversation', async () => {
         const { payloads } = await runAgent('claude-sonnet-4-6', 'anthropic', 3, 150);
         const final = JSON.stringify(payloads.at(-1));
