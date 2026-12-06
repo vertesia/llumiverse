@@ -1,3 +1,4 @@
+import { AGENT_PROMPT_CACHE_KEY_PREFIX } from '@llumiverse/common';
 import {
     type AIModel,
     type Completion,
@@ -185,50 +186,119 @@ function hasExplicitPromptCacheBreakpoint(item: ResponseInputItem): boolean {
     );
 }
 
+/**
+ * Providers whose GPT-5.6 and later Responses endpoints accept `prompt_cache_options` and content-block breakpoints:
+ * documented by OpenAI and Azure, and verified on Bedrock Mantle. Other OpenAI-compatible endpoints keep the
+ * provider's default.
+ */
+const OPENAI_PROMPT_CACHE_LAYOUT_PROVIDERS: ReadonlySet<Providers> = new Set([
+    Providers.openai,
+    Providers.azure_openai,
+    Providers.azure_foundry,
+    Providers.bedrock_mantle,
+]);
+
+/** Whether the input continues a conversation (prior output, tool calls or tool results) rather than a single prompt. */
+function isOpenAIConversationInput(input: ResponseInputItem[]): boolean {
+    return input.some((item) => !('role' in item) || item.role === 'assistant');
+}
+
+/** A copy of an input message whose last content part ends an explicit cache breakpoint. */
+function withOpenAIPromptCacheBreakpoint(item: EasyInputMessage): EasyInputMessage | undefined {
+    const content =
+        typeof item.content === 'string'
+            ? [{ type: 'input_text' as const, text: item.content }]
+            : item.content.map((part) => ({ ...part }));
+    const lastContent = content.at(-1);
+    if (!lastContent) return undefined;
+    lastContent.prompt_cache_breakpoint = { mode: 'explicit' };
+    return { ...item, content };
+}
+
+/**
+ * The user message that holds the source a keyed prompt reuses across calls: the last one carrying an image or a file
+ * before the final message, else the first one after the instructions.
+ */
+function openAIPromptCacheSourceIndex(input: ResponseInputItem[], instructionsEnd: number): number {
+    for (let index = input.length - 2; index > instructionsEnd; index--) {
+        const item = input[index];
+        if (
+            'role' in item &&
+            item.role === 'user' &&
+            'content' in item &&
+            Array.isArray(item.content) &&
+            item.content.some((part) => part.type === 'input_image' || part.type === 'input_file')
+        ) {
+            return index;
+        }
+    }
+    return instructionsEnd + 1;
+}
+
+/**
+ * Chooses the prompt-cache layout for GPT-5.6 and later, following OpenAI's guidance
+ * (https://developers.openai.com/api/docs/guides/prompt-caching):
+ *
+ * - Agent runs and conversations keep the provider's default implicit mode, whose breakpoint follows the latest
+ *   message or tool output. Explicit mode would only look up the breakpoints of the current request and stop caching
+ *   the growing history.
+ * - A single prompt writes only what a later request can reuse: explicit mode with a breakpoint after the leading
+ *   system/developer block (instructions and tools shared by every call of an interaction), and, when the caller sets
+ *   `prompt_cache_key` to reuse a source across calls, after the source: the last user message with an image or a
+ *   file before the final message, else the first user message, which precedes the task that changes between those
+ *   calls. Implicit mode would write the single-use suffix of every call at the cache-write rate. A keyed prompt with
+ *   no separate source keeps implicit mode, so an identical request reads the whole prompt.
+ *
+ * Exception to provider defaults: the single-prompt layout replaces implicit mode, because Llumiverse knows the request
+ * is not a conversation and implicit mode then bills each prompt's cache write without a later read. Breakpoints the
+ * caller already placed are kept, and select explicit mode for a single prompt.
+ */
 function configureOpenAIPromptCaching(
     input: ResponseInputItem[],
     model: string,
+    provider: Providers,
     promptCacheKey: string | undefined,
+    cacheTtl: OpenAIPromptCacheTtl | undefined,
 ): OpenAIPromptCacheConfig {
-    if (!promptCacheKey || !isOpenAIGptVersionGTE(model, 5, 6)) {
+    if (!OPENAI_PROMPT_CACHE_LAYOUT_PROVIDERS.has(provider) || !isOpenAIGptVersionGTE(model, 5, 6)) {
         return { input };
     }
-
+    if (promptCacheKey?.startsWith(AGENT_PROMPT_CACHE_KEY_PREFIX) || isOpenAIConversationInput(input)) {
+        return { input };
+    }
     if (input.some(hasExplicitPromptCacheBreakpoint)) {
         return { input, options: { mode: 'explicit' } };
     }
 
-    const userMessageIndexes = input.flatMap((item, index) => ('role' in item && item.role === 'user' ? [index] : []));
-    if (userMessageIndexes.length < 2) {
-        return { input };
+    let instructionsEnd = -1;
+    while (
+        instructionsEnd + 1 < input.length &&
+        'role' in input[instructionsEnd + 1] &&
+        (input[instructionsEnd + 1] as MutableRoleItem).role !== 'user'
+    ) {
+        instructionsEnd++;
     }
-
-    const sourceIndex =
-        userMessageIndexes.findLast((index) => {
-            const item = input[index];
-            return (
-                'content' in item &&
-                Array.isArray(item.content) &&
-                item.content.some((part) => part.type === 'input_image' || part.type === 'input_file')
-            );
-        }) ?? userMessageIndexes.at(-2);
-    if (sourceIndex === undefined) {
-        return { input };
-    }
-    const source = input[sourceIndex] as EasyInputMessage;
-    const content =
-        typeof source.content === 'string'
-            ? [{ type: 'input_text' as const, text: source.content }]
-            : source.content.map((part) => ({ ...part }));
-    const lastContent = content.at(-1);
-    if (!lastContent) {
-        return { input };
-    }
-    lastContent.prompt_cache_breakpoint = { mode: 'explicit' };
-
     const markedInput = [...input];
-    markedInput[sourceIndex] = { ...source, content };
-    return { input: markedInput, options: { mode: 'explicit' } };
+    const mark = (index: number): boolean => {
+        // The last item is the part that changes between calls; a breakpoint there would only write it.
+        if (index < 0 || index >= input.length - 1) return false;
+        const marked = withOpenAIPromptCacheBreakpoint(input[index] as EasyInputMessage);
+        if (marked) markedInput[index] = marked;
+        return marked !== undefined;
+    };
+    const instructionsMarked = mark(instructionsEnd);
+    const sourceMarked = promptCacheKey !== undefined && mark(openAIPromptCacheSourceIndex(input, instructionsEnd));
+    if (sourceMarked) {
+        return { input: markedInput, options: { mode: 'explicit' } };
+    }
+    // A caller who asked for caching (a key or a lifetime) without a separate source keeps the default mode, which
+    // also writes the whole prompt for an identical request to read.
+    if (promptCacheKey || cacheTtl) {
+        return { input: markedInput };
+    }
+    // Otherwise only the instructions are written; explicit mode without any breakpoint turns caching off, so the
+    // prompt is not billed at the cache-write rate.
+    return { input: instructionsMarked ? markedInput : input, options: { mode: 'explicit' } };
 }
 
 /**
@@ -433,7 +503,9 @@ export class OpenAIResponsesProtocol {
         const promptCache = configureOpenAIPromptCaching(
             replayableResponsesInput(conversation, options, driver),
             promptCacheModel,
+            driver.provider,
             promptCacheKey,
+            model_options?.cache_ttl,
         );
         const toolChoice = getOpenAIResponseToolChoice(model_options);
         const promptCacheRequestOptions = getPromptCacheRequestOptions(
@@ -583,7 +655,9 @@ export class OpenAIResponsesProtocol {
         const promptCache = configureOpenAIPromptCaching(
             replayableResponsesInput(conversation, options, driver),
             promptCacheModel,
+            driver.provider,
             promptCacheKey,
+            model_options?.cache_ttl,
         );
         const toolChoice = getOpenAIResponseToolChoice(model_options);
         const promptCacheRequestOptions = getPromptCacheRequestOptions(
