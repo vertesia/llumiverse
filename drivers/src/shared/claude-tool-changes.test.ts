@@ -498,6 +498,39 @@ describe('append-only Claude tool changes', () => {
         });
     });
 
+    it('marks the tool change when a schema property or tool input is named cache_control', () => {
+        const schemaTool = {
+            name: 'a',
+            description: 'A tool.',
+            input_schema: { type: 'object', properties: { cache_control: { type: 'string' } } },
+        };
+        const declared = applyClaudeToolChanges(start(), [schemaTool as Tool], true);
+        const prompt = applyClaudeToolChanges(
+            {
+                ...declared,
+                messages: [
+                    ...declared.messages,
+                    {
+                        role: 'assistant',
+                        content: [{ type: 'tool_use', id: 't1', name: 'a', input: { cache_control: 'x' } }],
+                    },
+                    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] },
+                ],
+            },
+            [schemaTool as Tool, tool('b') as Tool],
+            true,
+        );
+        const { payload } = getClaudePayload(
+            { model: MODEL, tools: [schemaTool as never, tool('b')], prompt_cache_key: 'agent-run' },
+            prompt,
+        );
+        const last = payload.messages.at(-1) as MessageParam;
+        expect(last.role).toBe('system');
+        expect((last.content as unknown as { cache_control?: unknown }[]).at(-1)?.cache_control).toEqual({
+            type: 'ephemeral',
+        });
+    });
+
     it('never marks a system message that is not only a tool change', () => {
         const { payload } = getClaudePayload(
             { model: MODEL, prompt_cache_key: 'agent-run' },

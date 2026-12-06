@@ -186,14 +186,22 @@ function isToolChangeMessage(message: MessageParam): boolean {
     );
 }
 
-/** Whether a value holds `cache_control` at any depth: a marker the caller left in stored tools or content. */
-function containsCacheControl(value: unknown): boolean {
-    if (Array.isArray(value)) return value.some(containsCacheControl);
-    if (value === null || typeof value !== 'object') return false;
-    for (const [key, entry] of Object.entries(value)) {
-        if (key === 'cache_control' ? entry != null : containsCacheControl(entry)) return true;
-    }
-    return false;
+/**
+ * Whether content blocks carry a marker where Claude reads one: on a block, on a block nested in its `content` (a
+ * tool_result's blocks), or on an inline tool definition. Schemas and tool inputs are not searched: a field named
+ * `cache_control` there is data.
+ */
+function blocksHaveCacheControl(blocks: unknown): boolean {
+    if (!Array.isArray(blocks)) return false;
+    return blocks.some((block) => {
+        if (block === null || typeof block !== 'object') return false;
+        const { cache_control, content, tool } = block as {
+            cache_control?: unknown;
+            content?: unknown;
+            tool?: { definition?: { cache_control?: unknown } };
+        };
+        return cache_control != null || tool?.definition?.cache_control != null || blocksHaveCacheControl(content);
+    });
 }
 
 /** Whether a tool-change message defines a tool by value with `defer_loading`, which cannot sit under a marker. */
@@ -274,12 +282,14 @@ function addAgentCacheBreakpoints(
     cacheControl: ClaudeCacheControl,
     markUserTurns: boolean,
 ): void {
-    // Markers the caller left anywhere in the stored tools or messages (top-level ones are stripped before this) count
+    // Markers the caller left in the stored tools or messages (top-level ones are stripped before this) count
     // toward the four-breakpoint limit and may carry another TTL, and a deferred inline definition cannot sit under a
     // marker. Such a conversation keeps its markers off tool-change messages, as before they were marked. Called
     // before any marker of this request is placed.
     const markToolChanges =
-        !containsCacheControl(tools) && !containsCacheControl(messages) && !messages.some(hasDeferredInlineDefinition);
+        !blocksHaveCacheControl(tools) &&
+        !messages.some((message) => blocksHaveCacheControl(message.content)) &&
+        !messages.some(hasDeferredInlineDefinition);
 
     // Deferred tools cannot carry cache_control.
     const prefixBlock: { cache_control?: unknown } | undefined =
