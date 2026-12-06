@@ -1,5 +1,12 @@
 import { getFormatAdapter } from './formats.js';
-import { deepClone, extractContainer, rebuildContainer, type UnknownRecord } from './helpers.js';
+import {
+    deepClone,
+    estimateSerializedChars,
+    estimateTokensFromChars,
+    extractContainer,
+    rebuildContainer,
+    type UnknownRecord,
+} from './helpers.js';
 import { enrichToolResultNames, inspectConversation, resolveFormatOrThrow } from './inspect.js';
 import {
     type AppliedEditSummary,
@@ -329,16 +336,29 @@ export function editConversation(
 
     // Phase 2: strip_media (in place, does not change indices).
     for (const op of stripMediaOps) {
-        const rawStart = turns[op.from].raw_indices[0];
-        const rawEnd = turns[op.to].raw_indices[1];
-        const removed = adapter.stripMedia(clonedItems, rawStart, rawEnd);
+        let totalRemoved = 0;
+        let tokensDelta = 0;
         const affected: number[] = [];
-        for (let t = op.from; t <= op.to; t++) affected.push(t);
+        for (let t = op.from; t <= op.to; t++) {
+            const [rawStart, rawEnd] = turns[t].raw_indices;
+            const beforeChars = clonedItems
+                .slice(rawStart, rawEnd + 1)
+                .reduce((sum, item) => sum + estimateSerializedChars(item), 0);
+            const removed = adapter.stripMedia(clonedItems, rawStart, rawEnd);
+            if (removed > 0) {
+                totalRemoved += removed;
+                affected.push(t);
+                const afterChars = clonedItems
+                    .slice(rawStart, rawEnd + 1)
+                    .reduce((sum, item) => sum + estimateSerializedChars(item), 0);
+                tokensDelta += estimateTokensFromChars(afterChars) - estimateTokensFromChars(beforeChars);
+            }
+        }
         applied.push({
             op: 'strip_media',
-            description: `Stripped ${removed} media block${removed === 1 ? '' : 's'} across turns ${op.from}..${op.to}`,
+            description: `Stripped ${totalRemoved} media block${totalRemoved === 1 ? '' : 's'} across turns ${op.from}..${op.to}`,
             affected_turns: affected,
-            approx_tokens_delta: 0, // exact delta reflected in top-level tokens_before/tokens_after
+            approx_tokens_delta: tokensDelta,
         });
     }
 
@@ -348,23 +368,37 @@ export function editConversation(
 
     // Phase 3: strip_thinking (per original raw index).
     for (const op of stripThinkingOps) {
-        const rawStart = turns[op.from].raw_indices[0];
-        const rawEnd = turns[op.to].raw_indices[1];
         let totalRemoved = 0;
-        for (let rawIdx = rawStart; rawIdx <= rawEnd; rawIdx++) {
-            const current = slots[rawIdx];
-            if (current.length === 0) continue;
-            const res = adapter.stripThinking(current, 0, current.length - 1);
-            slots[rawIdx] = res.items;
-            totalRemoved += res.removed;
-        }
+        let tokensDelta = 0;
         const affected: number[] = [];
-        for (let t = op.from; t <= op.to; t++) affected.push(t);
+        for (let t = op.from; t <= op.to; t++) {
+            const [rawStart, rawEnd] = turns[t].raw_indices;
+            let turnRemoved = 0;
+            let beforeChars = 0;
+            let afterChars = 0;
+            for (let rawIdx = rawStart; rawIdx <= rawEnd; rawIdx++) {
+                const current = slots[rawIdx];
+                if (current.length === 0) continue;
+                const slotBefore = current.reduce((sum, item) => sum + estimateSerializedChars(item), 0);
+                const res = adapter.stripThinking(current, 0, current.length - 1);
+                if (res.removed > 0) {
+                    beforeChars += slotBefore;
+                    afterChars += res.items.reduce((sum, item) => sum + estimateSerializedChars(item), 0);
+                    slots[rawIdx] = res.items;
+                    turnRemoved += res.removed;
+                }
+            }
+            if (turnRemoved > 0) {
+                totalRemoved += turnRemoved;
+                affected.push(t);
+                tokensDelta += estimateTokensFromChars(afterChars) - estimateTokensFromChars(beforeChars);
+            }
+        }
         applied.push({
             op: 'strip_thinking',
             description: `Stripped ${totalRemoved} thinking block${totalRemoved === 1 ? '' : 's'} across turns ${op.from}..${op.to}`,
             affected_turns: affected,
-            approx_tokens_delta: 0,
+            approx_tokens_delta: tokensDelta,
         });
     }
 

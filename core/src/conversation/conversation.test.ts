@@ -272,6 +272,9 @@ describe('editConversation across all 5 native formats', () => {
             expect(afterIndex.thinking_block_count).toBe(0);
             expect(afterIndex.tool_call_count).toBeGreaterThanOrEqual(1);
             expect(afterIndex.tool_result_count).toBeGreaterThanOrEqual(1);
+            const thinkingSummary = result.applied.find((a) => a.op === 'strip_thinking');
+            expect(thinkingSummary?.affected_turns.length).toBe(1);
+            expect(thinkingSummary?.approx_tokens_delta).toBeLessThan(0);
 
             // Top-level metadata and system keys remain intact.
             const out = result.conversation as Record<string, unknown>;
