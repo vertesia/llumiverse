@@ -1,0 +1,408 @@
+import { describe, expect, it } from 'vitest';
+import {
+    ConversationEditError,
+    detectConversationFormat,
+    editConversation,
+    findInFlightTurnIndex,
+    inspectConversation,
+    validateConversation,
+} from './index.js';
+
+const LARGE_TEXT = 'A'.repeat(20_000);
+
+function makeAnthropicConversation(withPendingTail = false) {
+    const messages: Array<Record<string, unknown>> = [
+        { role: 'user', content: [{ type: 'text', text: 'Analyze the quarterly report.' }] },
+        {
+            role: 'assistant',
+            content: [
+                { type: 'thinking', thinking: 'I should fetch the report first.', signature: 'sig_abc123' },
+                { type: 'tool_use', id: 'toolu_1', name: 'fetch_documents', input: { id: 'doc-1' } },
+            ],
+        },
+        {
+            role: 'user',
+            content: [
+                { type: 'tool_result', tool_use_id: 'toolu_1', content: LARGE_TEXT },
+                {
+                    type: 'image',
+                    source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUg==' },
+                },
+            ],
+        },
+        {
+            role: 'assistant',
+            content: [{ type: 'text', text: 'Revenue grew 18% YoY.' }],
+        },
+    ];
+    if (withPendingTail) {
+        messages.push({ role: 'user', content: [{ type: 'text', text: 'Now check costs too.' }] });
+        messages.push({
+            role: 'assistant',
+            content: [
+                { type: 'thinking', thinking: 'Let me call edit_conversation.', signature: 'sig_tail' },
+                { type: 'tool_use', id: 'toolu_2', name: 'edit_conversation', input: {} },
+            ],
+        });
+    }
+    return {
+        system: [{ type: 'text', text: 'You are a helpful analyst.' }],
+        messages,
+        _llumiverse_meta: { turnNumber: 4, claude_tools: { declared: ['fetch_documents'] } },
+    };
+}
+
+function makeOpenAIChatConversation() {
+    return {
+        _is_openai_chat_completions: true,
+        messages: [
+            { role: 'system', content: 'You are a helpful analyst.' },
+            { role: 'user', content: 'Analyze the quarterly report.' },
+            {
+                role: 'assistant',
+                content: null,
+                reasoning_content: 'Fetching the document...',
+                tool_calls: [
+                    { id: 'call_1', type: 'function', function: { name: 'fetch_documents', arguments: '{"id":"1"}' } },
+                    { id: 'call_2', type: 'function', function: { name: 'search_docs', arguments: '{"q":"costs"}' } },
+                ],
+            },
+            { role: 'tool', tool_call_id: 'call_1', name: 'fetch_documents', content: LARGE_TEXT },
+            { role: 'tool', tool_call_id: 'call_2', name: 'search_docs', content: 'Costs rose 4%.' },
+            { role: 'assistant', content: 'Revenue +18%, costs +4%.' },
+            {
+                role: 'user',
+                content: [
+                    { type: 'text', text: 'Look at this chart:' },
+                    { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
+                ],
+            },
+            { role: 'assistant', content: 'Chart confirms the upward trend.' },
+        ],
+        _llumiverse_meta: { turnNumber: 3 },
+    };
+}
+
+function makeOpenAIResponsesConversation() {
+    return {
+        _arrayConversation: [
+            { type: 'message', role: 'user', content: 'Analyze the quarterly report.' },
+            {
+                type: 'reasoning',
+                id: 'rs_1',
+                summary: [{ type: 'summary_text', text: 'Need docs' }],
+                encrypted_content: 'enc_1',
+            },
+            {
+                type: 'function_call',
+                id: 'fc_1',
+                call_id: 'call_resp_1',
+                name: 'fetch_documents',
+                arguments: '{"id":"1"}',
+            },
+            { type: 'function_call_output', call_id: 'call_resp_1', output: LARGE_TEXT },
+            { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Revenue grew 18%.' }] },
+            {
+                type: 'message',
+                role: 'user',
+                content: [
+                    { type: 'input_text', text: 'Check this slide.' },
+                    { type: 'input_image', image_url: 'data:image/png;base64,BBBB' },
+                ],
+            },
+            { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Looks good.' }] },
+        ],
+        _llumiverse_meta: { turnNumber: 2 },
+    };
+}
+
+function makeGeminiConversation() {
+    return {
+        _arrayConversation: [
+            { role: 'user', parts: [{ text: 'Analyze the quarterly report.' }] },
+            {
+                role: 'model',
+                parts: [
+                    { text: 'Thinking about fetching...', thought: true, thoughtSignature: 'gsig_1' },
+                    {
+                        functionCall: { id: 'gcall_1', name: 'fetch_documents', args: { id: '1' } },
+                        thoughtSignature: 'fc_sig_keep',
+                    },
+                ],
+            },
+            {
+                role: 'user',
+                parts: [
+                    { functionResponse: { id: 'gcall_1', name: 'fetch_documents', response: { result: LARGE_TEXT } } },
+                    { inlineData: { mimeType: 'image/png', data: 'CCCC' } },
+                ],
+            },
+            { role: 'model', parts: [{ text: 'Revenue grew 18%.' }] },
+        ],
+        _llumiverse_system: { role: 'user', parts: [{ text: 'You are a helpful analyst.' }] },
+        _llumiverse_meta: { turnNumber: 2 },
+    };
+}
+
+function makeBedrockConverseConversation() {
+    return {
+        modelId: 'anthropic.claude-sonnet-4-5',
+        system: [{ text: 'You are a helpful analyst.' }],
+        messages: [
+            { role: 'user', content: [{ text: 'Analyze the quarterly report.' }] },
+            {
+                role: 'assistant',
+                content: [
+                    { reasoningContent: { reasoningText: { text: 'Need docs', signature: 'bsig_1' } } },
+                    { toolUse: { toolUseId: 'btool_1', name: 'fetch_documents', input: { id: '1' } } },
+                ],
+            },
+            {
+                role: 'user',
+                content: [
+                    { toolResult: { toolUseId: 'btool_1', content: [{ text: LARGE_TEXT }] } },
+                    { image: { format: 'png', source: { bytes: { _base64: 'DDDD' } } } },
+                ],
+            },
+            { role: 'assistant', content: [{ text: 'Revenue grew 18%.' }] },
+        ],
+        _llumiverse_meta: { turnNumber: 2 },
+    };
+}
+
+describe('detectConversationFormat', () => {
+    it('detects all 5 native formats exactly', () => {
+        expect(detectConversationFormat(makeAnthropicConversation()).format).toBe('anthropic');
+        expect(detectConversationFormat(makeOpenAIChatConversation()).format).toBe('openai-chat');
+        expect(detectConversationFormat(makeOpenAIResponsesConversation()).format).toBe('openai-responses');
+        expect(detectConversationFormat(makeGeminiConversation()).format).toBe('gemini');
+        expect(detectConversationFormat(makeBedrockConverseConversation()).format).toBe('bedrock-converse');
+    });
+
+    it('reports ambiguous plain text-only conversations without a hint and resolves them with a hint', () => {
+        const ambiguous = {
+            messages: [
+                { role: 'user', content: 'Hello' },
+                { role: 'assistant', content: 'Hi!' },
+            ],
+        };
+        const noHint = detectConversationFormat(ambiguous);
+        expect(noHint.format).toBe('unknown');
+        expect(noHint.confidence).toBe('ambiguous');
+        expect(noHint.candidates).toContain('anthropic');
+        expect(noHint.candidates).toContain('openai-chat');
+
+        expect(detectConversationFormat(ambiguous, { provider: 'anthropic' })).toEqual({
+            format: 'anthropic',
+            confidence: 'inferred',
+        });
+        expect(detectConversationFormat(ambiguous, { provider: 'mistral' })).toEqual({
+            format: 'openai-chat',
+            confidence: 'inferred',
+        });
+    });
+});
+
+describe('inspectConversation & findInFlightTurnIndex', () => {
+    it('indexes turns, enriches tool_result names, and ranks heaviest items', () => {
+        const index = inspectConversation(makeAnthropicConversation());
+        expect(index.format).toBe('anthropic');
+        expect(index.turn_count).toBe(4);
+        expect(index.tool_call_count).toBe(1);
+        expect(index.tool_result_count).toBe(1);
+        expect(index.media_block_count).toBe(1);
+        expect(index.thinking_block_count).toBe(1);
+        expect(index.heaviest_items[0]).toMatchObject({
+            turn_index: 2,
+            kind: 'tool_result',
+            call_id: 'toolu_1',
+            tool_name: 'fetch_documents',
+        });
+        expect(index.heaviest_items[0].approx_tokens).toBeGreaterThanOrEqual(5_000);
+    });
+
+    it('groups parallel OpenAI Chat tool messages and OpenAI Responses assistant items into logical turns', () => {
+        const chatIndex = inspectConversation(makeOpenAIChatConversation());
+        // system(0), user(1), assistant+2 calls(2), tool(2 results grouped)(3), assistant(4), user+img(5), assistant(6)
+        expect(chatIndex.turn_count).toBe(7);
+        expect(chatIndex.turns[3].role).toBe('tool');
+        expect(chatIndex.turns[3].tool_results?.map((r) => r.call_id)).toEqual(['call_1', 'call_2']);
+        expect(chatIndex.turns[3].raw_indices).toEqual([3, 4]);
+
+        const respIndex = inspectConversation(makeOpenAIResponsesConversation());
+        // user(0), assistant(reasoning+function_call)(1), tool(output)(2), assistant(3), user+img(4), assistant(5)
+        expect(respIndex.turn_count).toBe(6);
+        expect(respIndex.turns[1].role).toBe('assistant');
+        expect(respIndex.turns[1].has_thinking).toBe(true);
+        expect(respIndex.turns[1].tool_calls?.[0].id).toBe('call_resp_1');
+        expect(respIndex.turns[1].raw_indices).toEqual([1, 2]);
+    });
+
+    it('detects the in-flight tail turn with unanswered tool_use', () => {
+        expect(findInFlightTurnIndex(makeAnthropicConversation(false))).toBeUndefined();
+        expect(findInFlightTurnIndex(makeAnthropicConversation(true))).toBe(5);
+    });
+});
+
+describe('editConversation across all 5 native formats', () => {
+    it.each([
+        ['anthropic', makeAnthropicConversation(), 'toolu_1'],
+        ['openai-chat', makeOpenAIChatConversation(), 'call_1'],
+        ['openai-responses', makeOpenAIResponsesConversation(), 'call_resp_1'],
+        ['gemini', makeGeminiConversation(), 'gcall_1'],
+        ['bedrock-converse', makeBedrockConverseConversation(), 'btool_1'],
+    ] as const)(
+        '%s: replace_tool_result, strip_media, and strip_thinking preserve validity and metadata',
+        (format, conv, callId) => {
+            const originalSnapshot = JSON.stringify(conv);
+            const result = editConversation(conv, [
+                { op: 'replace_tool_result', call_id: callId, replacement: 'Summary: Q3 revenue grew 18% YoY.' },
+                { op: 'strip_media' },
+                { op: 'strip_thinking' },
+            ]);
+
+            // Input must never be mutated.
+            expect(JSON.stringify(conv)).toBe(originalSnapshot);
+            expect(result.format).toBe(format);
+            expect(result.approx_tokens_saved).toBeGreaterThan(4_000);
+            expect(validateConversation(result.conversation, { format }).valid).toBe(true);
+
+            const afterIndex = inspectConversation(result.conversation, { format });
+            expect(afterIndex.media_block_count).toBe(0);
+            expect(afterIndex.thinking_block_count).toBe(0);
+            expect(afterIndex.tool_call_count).toBeGreaterThanOrEqual(1);
+            expect(afterIndex.tool_result_count).toBeGreaterThanOrEqual(1);
+
+            // Top-level metadata and system keys remain intact.
+            const out = result.conversation as Record<string, unknown>;
+            expect(out._llumiverse_meta).toBeDefined();
+            if (format === 'gemini') {
+                expect(out._llumiverse_system).toBeDefined();
+                // FunctionCall thoughtSignature must NOT be stripped by strip_thinking.
+                const arr = out._arrayConversation as Array<{ parts: Array<Record<string, unknown>> }>;
+                expect(arr[1].parts[0].thoughtSignature).toBe('fc_sig_keep');
+            }
+        },
+    );
+
+    it('auto-expands drop_turns to keep tool call/result pairs intact and repairs Anthropic alternation', () => {
+        const conv = makeAnthropicConversation(true);
+        // Turn 1 is assistant tool_use, turn 2 is user tool_result. Dropping only turn 1 must expand to [1..2].
+        const res = editConversation(conv, [{ op: 'drop_turns', from: 1, to: 1 }], { protected_from_turn: 5 });
+        expect(res.warnings[0]).toContain('expanded to [1..2]');
+        expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
+    });
+
+    it('rejects splitting a tool pair when on_split_tool_pair is "reject"', () => {
+        const conv = makeAnthropicConversation(false);
+        expect(() =>
+            editConversation(conv, [{ op: 'drop_turns', from: 1, to: 1, on_split_tool_pair: 'reject' }]),
+        ).toThrowError(ConversationEditError);
+        try {
+            editConversation(conv, [{ op: 'drop_turns', from: 1, to: 1, on_split_tool_pair: 'reject' }]);
+        } catch (err: unknown) {
+            expect(err).toBeInstanceOf(ConversationEditError);
+            expect((err as ConversationEditError).code).toBe('SPLIT_TOOL_PAIR');
+        }
+    });
+
+    it('protects initial user request and protected in-flight tail turns', () => {
+        const conv = makeAnthropicConversation(true);
+        // Turn 0 is the initial request.
+        expect(() =>
+            editConversation(conv, [{ op: 'drop_turns', from: 0, to: 2 }], { protected_from_turn: 5 }),
+        ).toThrow(/initial user request/);
+        // Turn 5 is the protected tail.
+        expect(() =>
+            editConversation(conv, [{ op: 'strip_thinking', from: 5, to: 5 }], { protected_from_turn: 5 }),
+        ).toThrow(/protected turn 5/);
+
+        // Default strip_thinking with no explicit range clamps cleanly below protected_from_turn (leaves tail thinking intact!).
+        const res = editConversation(conv, [{ op: 'strip_thinking' }], { protected_from_turn: 5 });
+        const messages = (res.conversation as { messages: Array<{ content: Array<{ type: string }> }> }).messages;
+        const tailMsg = messages[messages.length - 1];
+        expect(tailMsg.content.some((b) => b.type === 'thinking')).toBe(true);
+    });
+
+    it('summarizes a tool exchange cleanly across all 5 formats without index shifting on batched ops', () => {
+        const chat = makeOpenAIChatConversation();
+        // Batch: summarize turns [2..3] (assistant tool_calls + grouped tool results) AND drop turns [5..6] using original indices!
+        const res = editConversation(chat, [
+            { op: 'summarize_range', from: 2, to: 3, summary: 'Fetched report (+18% rev) and costs (+4%).' },
+            { op: 'drop_turns', from: 5, to: 6 },
+        ]);
+        expect(validateConversation(res.conversation, { format: 'openai-chat' }).valid).toBe(true);
+        // System(0), initial user(1), summary(2), assistant "Revenue +18%, costs +4%."(3)
+        expect(res.turns_after).toBe(4);
+    });
+
+    it('detects invalid conversations with orphaned tool results or unanswered mid-conversation tool calls', () => {
+        const broken = {
+            _is_openai_chat_completions: true,
+            messages: [
+                { role: 'user', content: 'Hi' },
+                { role: 'tool', tool_call_id: 'ghost_call', content: 'orphan' },
+            ],
+        };
+        const validation = validateConversation(broken);
+        expect(validation.valid).toBe(false);
+        expect(validation.issues.some((i) => i.code === 'ORPHANED_TOOL_RESULT')).toBe(true);
+    });
+
+    it('handles Anthropic summarize_range sandwiched between two user turns with strict alternation', () => {
+        const conv = makeAnthropicConversation(true);
+        // Turns: 0=user, 1=assistant(tool_use), 2=user(tool_result), 3=assistant(text), 4=user, 5=assistant(pending)
+        // Summarizing [1..3] sits between turn 0 (user) and turn 4 (user) -> assistant summary preserves alternation.
+        const res = editConversation(
+            conv,
+            [{ op: 'summarize_range', from: 1, to: 3, summary: 'Fetched doc-1: revenue +18% YoY.' }],
+            { protected_from_turn: 5 },
+        );
+        expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
+        const messages = (res.conversation as { messages: Array<{ role: string }> }).messages;
+        expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    });
+
+    it('handles Gemini name-only tool pairing (without explicit functionCall.id)', () => {
+        const conv = {
+            _arrayConversation: [
+                { role: 'user', parts: [{ text: 'Check weather' }] },
+                { role: 'model', parts: [{ functionCall: { name: 'get_weather', args: { city: 'Paris' } } }] },
+                {
+                    role: 'user',
+                    parts: [{ functionResponse: { name: 'get_weather', response: { result: LARGE_TEXT } } }],
+                },
+                { role: 'model', parts: [{ text: 'Sunny in Paris.' }] },
+            ],
+            _llumiverse_meta: { turnNumber: 2 },
+        };
+        const res = editConversation(conv, [
+            { op: 'replace_tool_result', call_id: 'get_weather', replacement: 'Paris: 22C sunny.' },
+        ]);
+        expect(validateConversation(res.conversation, { format: 'gemini' }).valid).toBe(true);
+        expect(res.approx_tokens_saved).toBeGreaterThan(4_000);
+    });
+
+    it('drops OpenAI Responses reasoning + function_call + output together cleanly', () => {
+        const conv = makeOpenAIResponsesConversation();
+        const res = editConversation(conv, [{ op: 'drop_turns', from: 1, to: 1 }]);
+        expect(res.warnings[0]).toContain('expanded to [1..2]');
+        expect(validateConversation(res.conversation, { format: 'openai-responses' }).valid).toBe(true);
+        const items = (res.conversation as { _arrayConversation: Array<{ type?: string }> })._arrayConversation;
+        expect(
+            items.some(
+                (i) => i.type === 'reasoning' || i.type === 'function_call' || i.type === 'function_call_output',
+            ),
+        ).toBe(false);
+    });
+
+    it('rejects overlapping drop/summarize ranges cleanly', () => {
+        const conv = makeOpenAIChatConversation();
+        expect(() =>
+            editConversation(conv, [
+                { op: 'drop_turns', from: 2, to: 4 },
+                { op: 'summarize_range', from: 4, to: 5, summary: 'overlap' },
+            ]),
+        ).toThrowError(ConversationEditError);
+    });
+});

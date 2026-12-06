@@ -1,0 +1,441 @@
+import { getFormatAdapter } from './formats.js';
+import { deepClone, extractContainer, rebuildContainer, type UnknownRecord } from './helpers.js';
+import { enrichToolResultNames, inspectConversation, resolveFormatOrThrow } from './inspect.js';
+import {
+    type AppliedEditSummary,
+    ConversationEditError,
+    type ConversationEditOp,
+    type EditConversationOptions,
+    type EditConversationResult,
+    type IndexedTurn,
+    type SplitToolPairPolicy,
+} from './types.js';
+import { validateConversation } from './validate.js';
+
+interface ToolPairLinks {
+    /** For each turn index, every other turn index coupled to it via tool_call <-> tool_result. */
+    coupledTurns: Map<number, Set<number>>;
+    /** Map from call_id to turn indices holding matching tool_results. */
+    resultTurnsByCallId: Map<string, number[]>;
+}
+
+function buildToolPairLinks(turns: IndexedTurn[]): ToolPairLinks {
+    const coupledTurns = new Map<number, Set<number>>();
+    const resultTurnsByCallId = new Map<string, number[]>();
+    const openCalls = new Map<string, number[]>();
+
+    const link = (a: number, b: number): void => {
+        if (a === b) return;
+        let setA = coupledTurns.get(a);
+        if (!setA) {
+            setA = new Set();
+            coupledTurns.set(a, setA);
+        }
+        setA.add(b);
+        let setB = coupledTurns.get(b);
+        if (!setB) {
+            setB = new Set();
+            coupledTurns.set(b, setB);
+        }
+        setB.add(a);
+    };
+
+    for (const turn of turns) {
+        if (turn.tool_results) {
+            for (const tr of turn.tool_results) {
+                const resList = resultTurnsByCallId.get(tr.call_id) ?? [];
+                resList.push(turn.index);
+                resultTurnsByCallId.set(tr.call_id, resList);
+
+                const queue = openCalls.get(tr.call_id);
+                const callTurnIdx = queue?.shift();
+                if (callTurnIdx !== undefined) {
+                    if (queue && queue.length === 0) openCalls.delete(tr.call_id);
+                    link(callTurnIdx, turn.index);
+                }
+            }
+        }
+        if (turn.tool_calls) {
+            for (const tc of turn.tool_calls) {
+                const queue = openCalls.get(tc.id) ?? [];
+                queue.push(turn.index);
+                openCalls.set(tc.id, queue);
+            }
+        }
+    }
+
+    return { coupledTurns, resultTurnsByCallId };
+}
+
+function expandRangeForToolPairs(
+    from: number,
+    to: number,
+    links: ToolPairLinks,
+    policy: SplitToolPairPolicy,
+): { from: number; to: number; expanded: boolean } {
+    let curFrom = from;
+    let curTo = to;
+    let changed = true;
+
+    while (changed) {
+        changed = false;
+        for (let idx = curFrom; idx <= curTo; idx++) {
+            const partners = links.coupledTurns.get(idx);
+            if (!partners) continue;
+            for (const partner of partners) {
+                if (partner < curFrom || partner > curTo) {
+                    if (policy === 'reject') {
+                        throw new ConversationEditError(
+                            'SPLIT_TOOL_PAIR',
+                            `Range [${from}..${to}] splits a tool call/result pair between turn ${idx} and turn ${partner}.`,
+                            { from, to, turn: idx, coupled_turn: partner },
+                        );
+                    }
+                    curFrom = Math.min(curFrom, partner);
+                    curTo = Math.max(curTo, partner);
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    return { from: curFrom, to: curTo, expanded: curFrom !== from || curTo !== to };
+}
+
+function assertValidRange(from: number, to: number, turnCount: number, opName: string): void {
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to >= turnCount) {
+        throw new ConversationEditError(
+            'INVALID_RANGE',
+            `${opName} range [${from}..${to}] is out of bounds for conversation with ${turnCount} turns.`,
+            { op: opName, from, to, turn_count: turnCount },
+        );
+    }
+}
+
+interface ResolvedSpanOp {
+    op: 'drop_turns' | 'summarize_range';
+    from: number;
+    to: number;
+    summary?: string;
+    tokensBefore: number;
+}
+
+/**
+ * Apply one or more safe, immutable edit operations directly to a native provider conversation JSON.
+ *
+ * All turn indices in `ops` refer to the initial pre-edit conversation index (so batching
+ * multiple ops in a single call never suffers from index shifting). The input object is never
+ * mutated; if any invariant or validation check fails, a `ConversationEditError` is thrown.
+ */
+export function editConversation(
+    conversation: unknown,
+    ops: ConversationEditOp[],
+    options: EditConversationOptions = {},
+): EditConversationResult {
+    if (!Array.isArray(ops) || ops.length === 0) {
+        throw new ConversationEditError('EMPTY_OPS', 'At least one edit operation is required.');
+    }
+
+    const format = resolveFormatOrThrow(conversation, options.format, options.hint);
+    const container = extractContainer(conversation);
+    if (!container) {
+        throw new ConversationEditError('UNKNOWN_FORMAT', 'Conversation is not a supported container.');
+    }
+
+    const adapter = getFormatAdapter(format);
+    const initialIndex = inspectConversation(conversation, {
+        format,
+        top_k_heaviest: 0,
+        preview_chars: 64,
+    });
+    const turns = initialIndex.turns;
+    enrichToolResultNames(turns);
+
+    const protectInitial = options.protect_initial_request ?? true;
+    const protectedFromTurn = options.protected_from_turn;
+    const initialUserTurn = turns.find((t) => t.role === 'user')?.index;
+
+    const isTailProtected = (turnIdx: number): boolean =>
+        protectedFromTurn !== undefined && turnIdx >= protectedFromTurn;
+
+    const isDropProtected = (turnIdx: number): boolean => {
+        if (isTailProtected(turnIdx)) return true;
+        if (protectInitial) {
+            if (turnIdx === initialUserTurn) return true;
+            if (turns[turnIdx]?.role === 'system') return true;
+        }
+        return false;
+    };
+
+    const links = buildToolPairLinks(turns);
+    const warnings: string[] = [];
+    const applied: AppliedEditSummary[] = [];
+
+    // Separate ops by phase so all turn indices remain anchored to the pre-edit snapshot.
+    const replaceOps: Array<Extract<ConversationEditOp, { op: 'replace_tool_result' }>> = [];
+    const stripMediaOps: Array<{ from: number; to: number }> = [];
+    const stripThinkingOps: Array<{ from: number; to: number }> = [];
+    const spanOps: ResolvedSpanOp[] = [];
+
+    const maxEditableTurn =
+        protectedFromTurn !== undefined ? Math.min(turns.length - 1, protectedFromTurn - 1) : turns.length - 1;
+
+    for (const op of ops) {
+        switch (op.op) {
+            case 'replace_tool_result': {
+                const resTurns = links.resultTurnsByCallId.get(op.call_id);
+                if (!resTurns || resTurns.length === 0) {
+                    throw new ConversationEditError(
+                        'TOOL_CALL_NOT_FOUND',
+                        `No tool result found for call_id "${op.call_id}".`,
+                        { call_id: op.call_id },
+                    );
+                }
+                for (const turnIdx of resTurns) {
+                    if (isTailProtected(turnIdx)) {
+                        throw new ConversationEditError(
+                            'PROTECTED_TURN',
+                            `Cannot edit tool result "${op.call_id}" in protected turn ${turnIdx}.`,
+                            { call_id: op.call_id, turn_index: turnIdx, protected_from_turn: protectedFromTurn },
+                        );
+                    }
+                }
+                replaceOps.push(op);
+                break;
+            }
+            case 'strip_media': {
+                if (turns.length === 0) break;
+                const from = op.from ?? 0;
+                const to = op.to ?? maxEditableTurn;
+                if (op.from === undefined && op.to === undefined && maxEditableTurn < 0) {
+                    warnings.push('strip_media skipped: no editable turns before protected tail.');
+                    break;
+                }
+                assertValidRange(from, to, turns.length, 'strip_media');
+                for (let t = from; t <= to; t++) {
+                    if (isTailProtected(t)) {
+                        throw new ConversationEditError(
+                            'PROTECTED_TURN',
+                            `strip_media range [${from}..${to}] touches protected turn ${t}.`,
+                            { from, to, turn_index: t, protected_from_turn: protectedFromTurn },
+                        );
+                    }
+                }
+                stripMediaOps.push({ from, to });
+                break;
+            }
+            case 'strip_thinking': {
+                if (turns.length === 0) break;
+                const from = op.from ?? 0;
+                const to = op.to ?? maxEditableTurn;
+                if (op.from === undefined && op.to === undefined && maxEditableTurn < 0) {
+                    warnings.push('strip_thinking skipped: no editable turns before protected tail.');
+                    break;
+                }
+                assertValidRange(from, to, turns.length, 'strip_thinking');
+                for (let t = from; t <= to; t++) {
+                    if (isTailProtected(t)) {
+                        throw new ConversationEditError(
+                            'PROTECTED_TURN',
+                            `strip_thinking range [${from}..${to}] touches protected turn ${t}.`,
+                            { from, to, turn_index: t, protected_from_turn: protectedFromTurn },
+                        );
+                    }
+                }
+                stripThinkingOps.push({ from, to });
+                break;
+            }
+            case 'drop_turns':
+            case 'summarize_range': {
+                assertValidRange(op.from, op.to, turns.length, op.op);
+                const policy: SplitToolPairPolicy = op.on_split_tool_pair ?? 'expand';
+                const resolved = expandRangeForToolPairs(op.from, op.to, links, policy);
+                if (resolved.expanded) {
+                    warnings.push(
+                        `${op.op} [${op.from}..${op.to}] expanded to [${resolved.from}..${resolved.to}] to keep tool call/result pairs intact.`,
+                    );
+                }
+                for (let t = resolved.from; t <= resolved.to; t++) {
+                    if (isDropProtected(t)) {
+                        const reason = isTailProtected(t)
+                            ? `protected tail (turn >= ${protectedFromTurn})`
+                            : t === initialUserTurn
+                              ? 'initial user request (set protect_initial_request: false to override)'
+                              : 'system message';
+                        throw new ConversationEditError(
+                            'PROTECTED_TURN',
+                            `${op.op} [${resolved.from}..${resolved.to}] touches turn ${t}, which is protected (${reason}).`,
+                            { op: op.op, from: resolved.from, to: resolved.to, turn_index: t },
+                        );
+                    }
+                }
+                let tokensBefore = 0;
+                for (let t = resolved.from; t <= resolved.to; t++) {
+                    tokensBefore += turns[t].approx_tokens;
+                }
+                spanOps.push({
+                    op: op.op,
+                    from: resolved.from,
+                    to: resolved.to,
+                    ...(op.op === 'summarize_range' ? { summary: op.summary } : {}),
+                    tokensBefore,
+                });
+                break;
+            }
+        }
+    }
+
+    // Reject overlapping drop/summarize spans.
+    const sortedSpans = [...spanOps].sort((a, b) => a.from - b.from);
+    for (let i = 1; i < sortedSpans.length; i++) {
+        if (sortedSpans[i].from <= sortedSpans[i - 1].to) {
+            throw new ConversationEditError(
+                'OVERLAPPING_EDITS',
+                `Overlapping turn ranges [${sortedSpans[i - 1].from}..${sortedSpans[i - 1].to}] and [${sortedSpans[i].from}..${sortedSpans[i].to}].`,
+                {
+                    first: [sortedSpans[i - 1].from, sortedSpans[i - 1].to],
+                    second: [sortedSpans[i].from, sortedSpans[i].to],
+                },
+            );
+        }
+    }
+
+    // Clone items once — original conversation is untouched.
+    const clonedItems: UnknownRecord[] = deepClone(container.items);
+
+    // Phase 1: replace_tool_result (in place, does not change indices).
+    for (const op of replaceOps) {
+        const resTurns = links.resultTurnsByCallId.get(op.call_id) ?? [];
+        const beforeTokens = resTurns.reduce((sum, idx) => {
+            const tr = turns[idx].tool_results?.find((r) => r.call_id === op.call_id);
+            return sum + (tr?.approx_tokens ?? 0);
+        }, 0);
+        const replaced = adapter.replaceToolResult(clonedItems, op.call_id, op.replacement);
+        if (!replaced) {
+            throw new ConversationEditError(
+                'TOOL_CALL_NOT_FOUND',
+                `Failed to locate native tool result for call_id "${op.call_id}".`,
+                { call_id: op.call_id },
+            );
+        }
+        const afterTokens = Math.ceil(op.replacement.length / 4);
+        applied.push({
+            op: 'replace_tool_result',
+            description: `Replaced tool result ${op.call_id}`,
+            affected_turns: resTurns,
+            approx_tokens_delta: afterTokens - beforeTokens,
+        });
+    }
+
+    // Phase 2: strip_media (in place, does not change indices).
+    for (const op of stripMediaOps) {
+        const rawStart = turns[op.from].raw_indices[0];
+        const rawEnd = turns[op.to].raw_indices[1];
+        const removed = adapter.stripMedia(clonedItems, rawStart, rawEnd);
+        const affected: number[] = [];
+        for (let t = op.from; t <= op.to; t++) affected.push(t);
+        applied.push({
+            op: 'strip_media',
+            description: `Stripped ${removed} media block${removed === 1 ? '' : 's'} across turns ${op.from}..${op.to}`,
+            affected_turns: affected,
+            approx_tokens_delta: 0, // exact delta reflected in top-level tokens_before/tokens_after
+        });
+    }
+
+    // Track per-raw-index survival so Phase 3 & Phase 4 never shift each other's raw indices.
+    // `slots[i]` holds the replacement array of items for original raw index `i` (default `[clonedItems[i]]`).
+    const slots: UnknownRecord[][] = clonedItems.map((item) => [item]);
+
+    // Phase 3: strip_thinking (per original raw index).
+    for (const op of stripThinkingOps) {
+        const rawStart = turns[op.from].raw_indices[0];
+        const rawEnd = turns[op.to].raw_indices[1];
+        let totalRemoved = 0;
+        for (let rawIdx = rawStart; rawIdx <= rawEnd; rawIdx++) {
+            const current = slots[rawIdx];
+            if (current.length === 0) continue;
+            const res = adapter.stripThinking(current, 0, current.length - 1);
+            slots[rawIdx] = res.items;
+            totalRemoved += res.removed;
+        }
+        const affected: number[] = [];
+        for (let t = op.from; t <= op.to; t++) affected.push(t);
+        applied.push({
+            op: 'strip_thinking',
+            description: `Stripped ${totalRemoved} thinking block${totalRemoved === 1 ? '' : 's'} across turns ${op.from}..${op.to}`,
+            affected_turns: affected,
+            approx_tokens_delta: 0,
+        });
+    }
+
+    // Phase 4: drop_turns / summarize_range (non-overlapping spans on original raw indices).
+    for (const span of sortedSpans) {
+        const rawStart = turns[span.from].raw_indices[0];
+        const rawEnd = turns[span.to].raw_indices[1];
+        for (let rawIdx = rawStart; rawIdx <= rawEnd; rawIdx++) {
+            slots[rawIdx] = [];
+        }
+        const affected: number[] = [];
+        for (let t = span.from; t <= span.to; t++) affected.push(t);
+
+        if (span.op === 'summarize_range') {
+            const prevRole = span.from > 0 ? turns[span.from - 1].role : undefined;
+            const nextRole = span.to + 1 < turns.length ? turns[span.to + 1].role : undefined;
+            // Choose 'assistant' when sandwiched between two 'user' turns to keep strict alternation clean.
+            const preferredRole: 'user' | 'assistant' =
+                adapter.requiresRoleAlternation && prevRole === 'user' && nextRole === 'user' ? 'assistant' : 'user';
+            const summaryItem = adapter.createSummaryItem(span.summary ?? '', preferredRole);
+            slots[rawStart] = [summaryItem];
+            const summaryTokens = Math.ceil((span.summary?.length ?? 0) / 4);
+            applied.push({
+                op: 'summarize_range',
+                description: `Summarized turns ${span.from}..${span.to}`,
+                affected_turns: affected,
+                approx_tokens_delta: summaryTokens - span.tokensBefore,
+            });
+        } else {
+            applied.push({
+                op: 'drop_turns',
+                description: `Dropped turns ${span.from}..${span.to}`,
+                affected_turns: affected,
+                approx_tokens_delta: -span.tokensBefore,
+            });
+        }
+    }
+
+    let finalItems = slots.flat();
+    if (adapter.requiresRoleAlternation) {
+        finalItems = adapter.repairAlternation(finalItems);
+    }
+
+    const updatedConversation = rebuildContainer(conversation, finalItems);
+    const validation = validateConversation(updatedConversation, {
+        format,
+        allow_pending_tail_tool_calls: options.allow_pending_tail_tool_calls ?? true,
+    });
+    if (!validation.valid) {
+        throw new ConversationEditError(
+            'VALIDATION_FAILED',
+            `Edited conversation failed ${format} validation: ${validation.issues.map((i) => i.message).join('; ')}`,
+            { format, issues: validation.issues },
+        );
+    }
+
+    const finalIndex = inspectConversation(updatedConversation, {
+        format,
+        top_k_heaviest: 0,
+        preview_chars: 16,
+    });
+
+    return {
+        conversation: updatedConversation,
+        format,
+        turns_before: initialIndex.turn_count,
+        turns_after: finalIndex.turn_count,
+        tokens_before: initialIndex.approx_total_tokens,
+        tokens_after: finalIndex.approx_total_tokens,
+        approx_tokens_saved: Math.max(0, initialIndex.approx_total_tokens - finalIndex.approx_total_tokens),
+        applied,
+        warnings,
+    };
+}

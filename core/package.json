@@ -38,6 +38,10 @@
             "types": "./lib/async.d.ts",
             "default": "./lib/async.js"
         },
+        "./conversation": {
+            "types": "./lib/conversation/index.d.ts",
+            "default": "./lib/conversation/index.js"
+        },
         "./driver": {
             "types": "./lib/Driver.d.ts",
             "default": "./lib/Driver.js"
