@@ -858,6 +858,61 @@ describe('OpenAIChatCompletionsProtocol', () => {
         }
     });
 
+    it('keeps images while the model is still calling tools', async () => {
+        const response = (answer: boolean) => ({
+            id: 'chatcmpl-1',
+            object: 'chat.completion' as const,
+            created: 1,
+            model: 'test/model',
+            choices: [
+                {
+                    index: 0,
+                    message: answer
+                        ? { role: 'assistant' as const, content: 'Done.' }
+                        : {
+                              role: 'assistant' as const,
+                              content: null,
+                              tool_calls: [
+                                  { id: 'c1', type: 'function' as const, function: { name: 'look', arguments: '{}' } },
+                              ],
+                          },
+                    finish_reason: answer ? 'stop' : 'tool_calls',
+                    logprobs: null,
+                },
+            ],
+        });
+        const image = { type: 'image_url' as const, image_url: { url: `data:image/png;base64,${'a'.repeat(2000)}` } };
+        const toolTurn = (): OpenAIChatCompletionsPrompt => ({
+            _is_openai_chat_completions: true,
+            messages: [
+                { role: 'tool', tool_call_id: 'c1', content: 'seen' },
+                { role: 'user', content: [image] },
+            ],
+        });
+        let conversation: unknown;
+        const run = async (answer: boolean, prompt: OpenAIChatCompletionsPrompt) => {
+            const model = new TestOpenAIChatCompletionsProtocol(response(answer) as never);
+            conversation = (
+                await model.requestTextCompletion(undefined, prompt, {
+                    ...options,
+                    conversation,
+                    stripImagesAfterTurns: 2,
+                    tools: [{ name: 'look', input_schema: { type: 'object' } }],
+                })
+            ).conversation;
+        };
+        await run(false, {
+            _is_openai_chat_completions: true,
+            messages: [{ role: 'user', content: [{ type: 'text', text: 'Look.' }, image] }],
+        });
+        await run(false, toolTurn());
+        await run(false, toolTurn());
+        expect(JSON.stringify(conversation)).not.toContain('[Image removed from conversation history]');
+
+        await run(true, toolTurn());
+        expect(JSON.stringify(conversation)).not.toContain('a'.repeat(2000));
+    });
+
     it('does not treat every compatible reasoning field as an immutable history chain', async () => {
         const model = new TestOpenAIChatCompletionsProtocol({
             id: 'chatcmpl-reasoning',

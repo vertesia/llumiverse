@@ -24,6 +24,7 @@ import {
     stripHeartbeatsFromConversation,
     type ToolUse,
     truncateLargeTextInConversation,
+    unwrapConversationArray,
 } from '@llumiverse/core';
 import { AbstractDriver } from '@llumiverse/core/driver';
 import { runWithDriverHttpAgent } from '@llumiverse/core/http-agent';
@@ -40,6 +41,7 @@ import { formatOpenAIDebugPrompt } from '../openai/openai_format.js';
 import {
     type ClaudePrompt,
     claudeHeartbeatKeepTurns,
+    findClaudeActiveTurnStart,
     formatClaudeDebugPrompt,
     isClaudePromptCacheEnabled,
 } from '../shared/claude-messages.js';
@@ -51,7 +53,7 @@ export * from './embeddings/batch.js';
 import { selectVertexListingRegions } from './listing-regions.js';
 import { getListedVertexMistralModels } from './mistral-models.js';
 import { NON_GLOBAL_ANTHROPIC_MODELS, resolveAnthropicVertexRegion } from './models/claude.js';
-import { formatGeminiDebugPrompt, isGeminiWithoutRegionalEndpoints } from './models/gemini.js';
+import { formatGeminiDebugPrompt, geminiActiveTurn, isGeminiWithoutRegionalEndpoints } from './models/gemini.js';
 import { type GeminiContextCacheCoordinationKey, GeminiContextCacheManager } from './models/gemini-context-cache.js';
 import { formatImagenDebugPrompt, ImagenModelDefinition, type ImagenPrompt } from './models/imagen.js';
 import { GEMINI_OMNI_VIDEO_MODELS, isGeminiOmniVideoModel, type OmniVideoPrompt } from './models/omni-video.js';
@@ -642,7 +644,12 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
             currentTurn,
             textMaxTokens: options.stripTextMaxTokens,
         };
-        let processedConversation = stripBase64ImagesFromConversation(conversation, stripOptions);
+        // Images stay while the model works on the latest request (see geminiActiveTurn).
+        const activeTurn = geminiActiveTurn(unwrapConversationArray<Content>(conversation) ?? conversation);
+        let processedConversation = stripBase64ImagesFromConversation(conversation, {
+            ...stripOptions,
+            preserveSubtree: (value) => activeTurn.has(value),
+        });
         processedConversation = truncateLargeTextInConversation(processedConversation, stripOptions);
         processedConversation = stripHeartbeatsFromConversation(processedConversation, {
             keepForTurns: options.stripHeartbeatsAfterTurns ?? 1,
@@ -762,7 +769,13 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
             // tool results before they reach this driver.
             textMaxTokens: isClaudePromptCacheEnabled(options) ? undefined : options.stripTextMaxTokens,
         };
-        let processedConversation = stripBase64ImagesFromConversation(withTurn, stripOptions);
+        // Images stay while Claude works on the latest request, as in the Claude conversation finalizer.
+        const activeTurnStart = findClaudeActiveTurnStart(withTurn as ClaudePrompt);
+        const activeTurn = new Set<unknown>(activeTurnStart >= 0 ? newMessages.slice(activeTurnStart) : []);
+        let processedConversation = stripBase64ImagesFromConversation(withTurn, {
+            ...stripOptions,
+            preserveSubtree: (value) => activeTurn.has(value),
+        });
         processedConversation = truncateLargeTextInConversation(processedConversation, stripOptions);
         processedConversation = stripHeartbeatsFromConversation(processedConversation, {
             keepForTurns: claudeHeartbeatKeepTurns(options),

@@ -707,4 +707,55 @@ describe('GeminiModelDefinition - turn count', () => {
             expect(JSON.stringify(conversation).includes('[Image removed from conversation history]')).toBe(turn >= 3);
         }
     });
+
+    it('keeps images while the model is still calling tools', async () => {
+        const modelDef = new GeminiModelDefinition('gemini-3-flash');
+        const callResponse = (answer: boolean) => ({
+            usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
+            candidates: [
+                {
+                    finishReason: FinishReason.STOP,
+                    content: {
+                        role: 'model',
+                        parts: [answer ? { text: 'Done.' } : { functionCall: { id: 'c1', name: 'look', args: {} } }],
+                    },
+                    safetyRatings: [],
+                },
+            ],
+        });
+        let answer = false;
+        const driver = makeDriver({ generateContent: async () => callResponse(answer) });
+        const image = { inlineData: { data: 'a'.repeat(1001), mimeType: 'image/png' } };
+        const options = (conversation: unknown) => ({
+            model: 'publishers/google/models/gemini-3-flash',
+            conversation,
+            stripImagesAfterTurns: 2,
+            tools: [{ name: 'look', input_schema: { type: 'object' as const } }],
+        });
+        let conversation: unknown = (
+            await modelDef.requestTextCompletion(
+                driver,
+                { contents: [{ role: 'user', parts: [{ text: 'Look.' }, image] }] },
+                options(undefined),
+            )
+        ).conversation;
+        // A new prompt each call: the driver adds the stored history to the prompt it is given.
+        const toolResult = () => ({
+            contents: [
+                {
+                    role: 'user',
+                    parts: [{ functionResponse: { id: 'c1', name: 'look', response: {}, parts: [image] } }],
+                },
+            ],
+        });
+        for (const _turn of [2, 3]) {
+            conversation = (await modelDef.requestTextCompletion(driver, toolResult(), options(conversation)))
+                .conversation;
+        }
+        expect(JSON.stringify(conversation)).not.toContain('[Image removed from conversation history]');
+
+        answer = true;
+        conversation = (await modelDef.requestTextCompletion(driver, toolResult(), options(conversation))).conversation;
+        expect(JSON.stringify(conversation)).not.toContain('a'.repeat(1001));
+    });
 });

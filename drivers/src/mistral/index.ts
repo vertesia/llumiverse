@@ -571,6 +571,20 @@ function mapMistralUsage(response: ChatCompletionResponse): ExecutionTokenUsage 
     };
 }
 
+/**
+ * The messages of the request the model is still working on: from the last user message that is not the images of a
+ * tool result, when the conversation ends in a tool call. Empty once the model has answered. Images stay in these
+ * messages, as in the Claude drivers.
+ */
+function mistralActiveTurn(messages: MistralPrompt['messages']): Set<unknown> {
+    const last = messages.at(-1);
+    if (last?.role !== 'assistant' || !(last as { toolCalls?: unknown[] }).toolCalls?.length) return new Set();
+    const start = messages.findLastIndex(
+        (message, index) => message.role === 'user' && messages[index - 1]?.role !== 'tool',
+    );
+    return new Set(start >= 0 ? messages.slice(start) : []);
+}
+
 function finalizeMistralConversation(
     conversation: MistralPrompt,
     message: ChatCompletionRequestMessage,
@@ -604,7 +618,11 @@ function finalizeMistralConversation(
         textMaxTokens: options.stripTextMaxTokens,
         preserveSubtree,
     };
-    completed = stripBase64ImagesFromConversation(completed, stripOptions) as MistralPrompt;
+    const activeTurn = mistralActiveTurn(completed.messages);
+    completed = stripBase64ImagesFromConversation(completed, {
+        ...stripOptions,
+        preserveSubtree: (value) => activeTurn.has(value) || preserveSubtree(value),
+    }) as MistralPrompt;
     completed = truncateLargeTextInConversation(completed, stripOptions) as MistralPrompt;
     completed = stripHeartbeatsFromConversation(completed, {
         keepForTurns: options.stripHeartbeatsAfterTurns ?? 1,
