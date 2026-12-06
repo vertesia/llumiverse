@@ -186,15 +186,20 @@ function isToolChangeMessage(message: MessageParam): boolean {
     );
 }
 
-/** Whether a stored inline tool definition carries the caller's own cache_control (the driver never writes one). */
-function hasStoredDefinitionMarker(message: MessageParam): boolean {
+type RequestFields = { cache_control?: unknown; defer_loading?: unknown };
+
+/**
+ * Whether a stored inline tool definition carries a request-only field: the caller's own cache_control, or
+ * defer_loading. The driver stores definitions without either.
+ */
+function hasStoredRequestFields(message: MessageParam): boolean {
     return (
         message.role === 'system' &&
         Array.isArray(message.content) &&
-        message.content.some(
-            (block) =>
-                (block as { tool?: { definition?: { cache_control?: unknown } } }).tool?.definition?.cache_control,
-        )
+        message.content.some((block) => {
+            const definition = (block as { tool?: { definition?: RequestFields } }).tool?.definition;
+            return definition?.cache_control != null || definition?.defer_loading != null;
+        })
     );
 }
 
@@ -235,7 +240,7 @@ function isPlainUserTurn(message: MessageParam): boolean {
  *   turn before the change is marked too: a change of many tools can put the tail more than 20 blocks past the
  *   previous request's entry. For models with user-turn markers, it takes the place of the second one;
  * - other system messages, such as turn-scoped ones, are never marked, and neither are tool changes in a conversation
- *   whose stored inline definitions carry the caller's own markers;
+ *   that holds markers or deferred inline definitions the caller stored;
  * - with `markUserTurns`, for models whose earlier-turn thinking is pruned (see pruneClaudeThinking), the two latest
  *   plain user turns before the tail. Pruning rewrites history at turn boundaries: an answer drops the finished tool
  *   loop's thinking, and the first response to the next user turn drops that answer's. Everything up to the user
@@ -263,14 +268,17 @@ function addAgentCacheBreakpoints(
     cacheControl: ClaudeCacheControl,
     markUserTurns: boolean,
 ): void {
+    // Markers the caller stored (on declared tools or inline definitions) count toward the four-breakpoint limit and
+    // may carry another TTL, and a deferred inline definition cannot sit under a marker. Such a conversation keeps its
+    // markers off tool-change messages, as before they were marked.
+    const markToolChanges =
+        !tools?.some((tool) => (tool as RequestFields).cache_control != null) && !messages.some(hasStoredRequestFields);
+
     // Deferred tools cannot carry cache_control.
     const prefixBlock: { cache_control?: unknown } | undefined =
         system?.at(-1) ?? tools?.findLast((tool) => !(tool as { defer_loading?: boolean }).defer_loading);
     if (prefixBlock) prefixBlock.cache_control = cacheControl;
 
-    // Stored inline definitions with the caller's own markers count toward the four-breakpoint limit and may carry
-    // another TTL, so such a conversation keeps its markers off tool-change messages, as before they were marked.
-    const markToolChanges = !messages.some(hasStoredDefinitionMarker);
     const markLast = (from: number, skipSystem: boolean): number => {
         for (let index = from; index >= 0; index--) {
             if (skipSystem && messages[index].role === 'system') continue;

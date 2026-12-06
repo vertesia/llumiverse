@@ -449,29 +449,34 @@ describe('append-only Claude tool changes', () => {
         });
     });
 
-    it('keeps markers off tool changes when a stored inline definition carries its own', () => {
-        const declared = applyClaudeToolChanges(start(), [tool('a') as Tool], true);
+    it.each([
+        ['an inline definition carries a marker', 'definition', { cache_control: { type: 'ephemeral' } }],
+        ['an inline definition is deferred', 'definition', { defer_loading: true }],
+        ['a declared tool carries a marker', 'declared', { cache_control: { type: 'ephemeral' } }],
+    ] as const)('keeps markers off tool changes when %s in the stored conversation', (_case, where, fields) => {
+        const declared = applyClaudeToolChanges(start(), [tool('a') as Tool, tool('c') as Tool], true);
         const prompt = applyClaudeToolChanges(
             { ...declared, messages: [...declared.messages, { role: 'user', content: 'more' }] },
-            [tool('a') as Tool, tool('b') as Tool],
+            [tool('a') as Tool, tool('c') as Tool, tool('b') as Tool],
             true,
         );
-        // A caller edits the stored definition to carry its own marker.
-        const change = prompt.messages.at(-1)?.content as unknown as {
-            tool: { definition: Record<string, unknown> };
-        }[];
-        change[0].tool.definition.cache_control = { type: 'ephemeral' };
+        // A caller edits the stored conversation.
+        if (where === 'definition') {
+            const change = prompt.messages.at(-1)?.content as unknown as {
+                tool: { definition: Record<string, unknown> };
+            }[];
+            Object.assign(change[0].tool.definition, fields);
+        } else {
+            const state = getClaudeToolState(prompt);
+            Object.assign(state?.declared[0].definition ?? {}, fields);
+        }
         const { payload } = getClaudePayload(
-            { model: MODEL, tools: [tool('a'), tool('b')], prompt_cache_key: 'agent-run' },
+            { model: MODEL, tools: [tool('a'), tool('c'), tool('b')], prompt_cache_key: 'agent-run' },
             prompt,
         );
         const last = payload.messages.at(-1) as MessageParam;
         expect(last.role).toBe('system');
-        const block = (
-            last.content as unknown as { cache_control?: unknown; tool: { definition: { cache_control?: unknown } } }[]
-        )[0];
-        expect(block.cache_control).toBeUndefined();
-        expect(block.tool.definition.cache_control).toEqual({ type: 'ephemeral' });
+        expect((last.content as unknown as { cache_control?: unknown }[])[0].cache_control).toBeUndefined();
         // The tail falls back to the last conversation turn, as before tool changes were marked.
         expect(((payload.messages.at(-2) as MessageParam).content as unknown[]).at(-1)).toEqual({
             type: 'text',
