@@ -78,7 +78,9 @@ overrides:
   # glob 14 and minimatch 11 keep; their removals (makeRe, AST, Pattern#isRegExp) are unused.
   # GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75: further minimatch 11 DoS fixes (11.0.8).
   # GHSA-qxr8-q827-836c: glob ignore patterns skip the braceExpandMax limit, fixed in 14.0.6.
-  "minimatch@<11.0.8": ^11.0.8
+  # GHSA-c6wh-w8c3-cv3g: absolute ignore patterns are bypassed when root or cwd contains braces, also 14.0.6.
+  # GHSA-3924-r96c-gp9w: a __proto__ pattern bypasses the shared matcher cache's weighting, fixed in 11.0.10.
+  "minimatch@<11.0.10": ^11.0.10
   "glob@>=9.0.0 <14.0.6": ^14.0.6
   # GHSA-qv5m-9pm6-hqp3 (WebSocket-upgrade ECONNRESET crash) and GHSA-jpvv-r467-5p4w (backslash path
   # separator bypassing proxy path rules). Reached via @modelcontextprotocol/sdk.
