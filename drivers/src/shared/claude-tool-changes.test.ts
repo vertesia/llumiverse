@@ -449,7 +449,7 @@ describe('append-only Claude tool changes', () => {
         });
     });
 
-    it('keeps a single marker when a stored inline definition carries its own', () => {
+    it('keeps markers off tool changes when a stored inline definition carries its own', () => {
         const declared = applyClaudeToolChanges(start(), [tool('a') as Tool], true);
         const prompt = applyClaudeToolChanges(
             { ...declared, messages: [...declared.messages, { role: 'user', content: 'more' }] },
@@ -472,6 +472,12 @@ describe('append-only Claude tool changes', () => {
         )[0];
         expect(block.cache_control).toBeUndefined();
         expect(block.tool.definition.cache_control).toEqual({ type: 'ephemeral' });
+        // The tail falls back to the last conversation turn, as before tool changes were marked.
+        expect(((payload.messages.at(-2) as MessageParam).content as unknown[]).at(-1)).toEqual({
+            type: 'text',
+            text: 'more',
+            cache_control: { type: 'ephemeral' },
+        });
     });
 
     it('never marks a system message that is not only a tool change', () => {

@@ -186,9 +186,27 @@ function isToolChangeMessage(message: MessageParam): boolean {
     );
 }
 
-/** The last block of a message that can carry cache_control: thinking and empty text blocks cannot. */
-function lastCacheableBlock(message: MessageParam): { cache_control?: unknown } | undefined {
-    if (!Array.isArray(message.content) || (message.role === 'system' && !isToolChangeMessage(message))) {
+/** Whether a stored inline tool definition carries the caller's own cache_control (the driver never writes one). */
+function hasStoredDefinitionMarker(message: MessageParam): boolean {
+    return (
+        message.role === 'system' &&
+        Array.isArray(message.content) &&
+        message.content.some(
+            (block) =>
+                (block as { tool?: { definition?: { cache_control?: unknown } } }).tool?.definition?.cache_control,
+        )
+    );
+}
+
+/**
+ * The last block of a message that can carry cache_control: thinking and empty text blocks cannot. A tool-change
+ * system message qualifies only with `markToolChanges`.
+ */
+function lastCacheableBlock(message: MessageParam, markToolChanges = false): { cache_control?: unknown } | undefined {
+    if (
+        !Array.isArray(message.content) ||
+        (message.role === 'system' && !(markToolChanges && isToolChangeMessage(message)))
+    ) {
         return undefined;
     }
     const block = message.content.findLast(
@@ -216,7 +234,8 @@ function isPlainUserTurn(message: MessageParam): boolean {
  *   before it would leave every unlocked definition unwritten, and the next request would write them again. The
  *   turn before the change is marked too: a change of many tools can put the tail more than 20 blocks past the
  *   previous request's entry. For models with user-turn markers, it takes the place of the second one;
- * - other system messages, such as turn-scoped ones, are never marked;
+ * - other system messages, such as turn-scoped ones, are never marked, and neither are tool changes in a conversation
+ *   whose stored inline definitions carry the caller's own markers;
  * - with `markUserTurns`, for models whose earlier-turn thinking is pruned (see pruneClaudeThinking), the two latest
  *   plain user turns before the tail. Pruning rewrites history at turn boundaries: an answer drops the finished tool
  *   loop's thinking, and the first response to the next user turn drops that answer's. Everything up to the user
@@ -249,18 +268,15 @@ function addAgentCacheBreakpoints(
         system?.at(-1) ?? tools?.findLast((tool) => !(tool as { defer_loading?: boolean }).defer_loading);
     if (prefixBlock) prefixBlock.cache_control = cacheControl;
 
+    // Stored inline definitions with the caller's own markers count toward the four-breakpoint limit and may carry
+    // another TTL, so such a conversation keeps its markers off tool-change messages, as before they were marked.
+    const markToolChanges = !messages.some(hasStoredDefinitionMarker);
     const markLast = (from: number, skipSystem: boolean): number => {
         for (let index = from; index >= 0; index--) {
             if (skipSystem && messages[index].role === 'system') continue;
-            const block = lastCacheableBlock(messages[index]);
+            const block = lastCacheableBlock(messages[index], markToolChanges);
             if (block) {
-                // A tool definition the caller stored with its own marker already ends the prefix here, and Claude
-                // rejects a second marker on the enclosing tool_addition.
-                if (
-                    !(block as { tool?: { definition?: { cache_control?: unknown } } }).tool?.definition?.cache_control
-                ) {
-                    block.cache_control = cacheControl;
-                }
+                block.cache_control = cacheControl;
                 return index;
             }
         }
