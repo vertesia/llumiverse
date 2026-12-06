@@ -231,7 +231,7 @@ describe('OpenAIResponsesDriverBase prompt caching', () => {
         expect(create).toHaveBeenCalledWith(expect.objectContaining({ prompt_cache_key: 'document-prefix' }));
     });
 
-    it('places an explicit cache boundary before the changing final user message', async () => {
+    it('marks the instructions and the keyed source of a single prompt with explicit breakpoints', async () => {
         const driver = new TestOpenAIResponsesDriver();
         const create = vi.fn().mockResolvedValue({
             status: 'completed',
@@ -270,7 +270,16 @@ describe('OpenAIResponsesDriverBase prompt caching', () => {
             expect.objectContaining({
                 prompt_cache_options: { mode: 'explicit' },
                 input: [
-                    prompt[0],
+                    {
+                        role: 'system',
+                        content: [
+                            {
+                                type: 'input_text',
+                                text: 'review the extraction',
+                                prompt_cache_breakpoint: { mode: 'explicit' },
+                            },
+                        ],
+                    },
                     {
                         ...prompt[1],
                         content: [
@@ -294,7 +303,7 @@ describe('OpenAIResponsesDriverBase prompt caching', () => {
         expect(JSON.stringify(completion.conversation)).not.toContain('prompt_cache_breakpoint');
     });
 
-    it('keeps implicit caching when the prompt has no stable source and task split', async () => {
+    it('keeps implicit caching for a keyed single message with nothing reusable to mark', async () => {
         const driver = new TestOpenAIResponsesDriver();
         const create = vi.fn().mockResolvedValue({
             status: 'completed',
@@ -368,7 +377,16 @@ describe('OpenAIResponsesDriverBase prompt caching', () => {
             expect.objectContaining({
                 prompt_cache_options: { mode: 'explicit' },
                 input: [
-                    prompt[0],
+                    {
+                        role: 'system',
+                        content: [
+                            {
+                                type: 'input_text',
+                                text: 'process the document',
+                                prompt_cache_breakpoint: { mode: 'explicit' },
+                            },
+                        ],
+                    },
                     {
                         ...prompt[1],
                         content: [
