@@ -173,11 +173,24 @@ export function claudeHeartbeatKeepTurns(options: ExecutionOptions): number {
 }
 
 /**
- * The last block of a message that can carry cache_control: thinking and empty text blocks cannot. A tool-change
- * system message's `tool_addition` / `tool_removal` blocks can.
+ * A system message that only changes tools. Its `tool_addition` / `tool_removal` blocks accept cache_control; other
+ * system messages, such as a turn-scoped one (`clear_at`), may not.
  */
+function isToolChangeMessage(message: MessageParam): boolean {
+    return (
+        message.role === 'system' &&
+        Array.isArray(message.content) &&
+        message.content.length > 0 &&
+        message.content.every(isClaudeToolChangeBlock) &&
+        (message as { clear_at?: unknown }).clear_at == null
+    );
+}
+
+/** The last block of a message that can carry cache_control: thinking and empty text blocks cannot. */
 function lastCacheableBlock(message: MessageParam): { cache_control?: unknown } | undefined {
-    if (!Array.isArray(message.content)) return undefined;
+    if (!Array.isArray(message.content) || (message.role === 'system' && !isToolChangeMessage(message))) {
+        return undefined;
+    }
     const block = message.content.findLast(
         (block) =>
             block.type !== 'thinking' && block.type !== 'redacted_thinking' && !(block.type === 'text' && !block.text),
@@ -200,7 +213,10 @@ function isPlainUserTurn(message: MessageParam): boolean {
  *   blocks, a run of tool_use or tool_result blocks counting as one) finds the previous request's entry. When a
  *   request ends with a tool-change system message (a skill unlocking tools), the tail is its last block: the
  *   provider renders a deferred tool's definition where its `tool_addition` block sits, so a marker on the turn
- *   before it would leave every unlocked definition unwritten, and the next request would write them again;
+ *   before it would leave every unlocked definition unwritten, and the next request would write them again. The
+ *   turn before the change is marked too: a change of many tools can put the tail more than 20 blocks past the
+ *   previous request's entry. For models with user-turn markers, it takes the place of the second one;
+ * - other system messages, such as turn-scoped ones, are never marked;
  * - with `markUserTurns`, for models whose earlier-turn thinking is pruned (see pruneClaudeThinking), the two latest
  *   plain user turns before the tail. Pruning rewrites history at turn boundaries: an answer drops the finished tool
  *   loop's thinking, and the first response to the next user turn drops that answer's. Everything up to the user
@@ -233,18 +249,29 @@ function addAgentCacheBreakpoints(
         system?.at(-1) ?? tools?.findLast((tool) => !(tool as { defer_loading?: boolean }).defer_loading);
     if (prefixBlock) prefixBlock.cache_control = cacheControl;
 
-    let tailIndex = -1;
-    for (let index = messages.length - 1; index >= 0 && tailIndex < 0; index--) {
-        const block = lastCacheableBlock(messages[index]);
-        if (block) {
-            block.cache_control = cacheControl;
-            tailIndex = index;
+    const markLast = (from: number, skipSystem: boolean): number => {
+        for (let index = from; index >= 0; index--) {
+            if (skipSystem && messages[index].role === 'system') continue;
+            const block = lastCacheableBlock(messages[index]);
+            if (block) {
+                block.cache_control = cacheControl;
+                return index;
+            }
         }
+        return -1;
+    };
+    const tailIndex = markLast(messages.length - 1, false);
+    // Four breakpoints at most: the prefix, the tail, and two more.
+    let markersLeft = 2;
+    if (tailIndex >= 0 && isToolChangeMessage(messages[tailIndex])) {
+        const beforeChange = markLast(tailIndex - 1, true);
+        // A plain user turn marked here is counted below as a user-turn marker.
+        if (beforeChange >= 0 && !isPlainUserTurn(messages[beforeChange])) markersLeft--;
     }
 
     if (!markUserTurns) return;
     let userTurnMarkers = 0;
-    for (let index = tailIndex - 1; index >= 0 && userTurnMarkers < 2; index--) {
+    for (let index = tailIndex - 1; index >= 0 && userTurnMarkers < markersLeft; index--) {
         const block = isPlainUserTurn(messages[index]) ? lastCacheableBlock(messages[index]) : undefined;
         if (block) {
             block.cache_control = cacheControl;

@@ -441,7 +441,32 @@ describe('append-only Claude tool changes', () => {
         const system = payload.messages.at(-1) as MessageParam;
         expect(system.role).toBe('system');
         expect((system.content as { cache_control?: unknown }[]).at(-1)?.cache_control).toEqual({ type: 'ephemeral' });
-        expect(JSON.stringify(payload.messages.slice(0, -1))).not.toContain('cache_control');
+        // The turn before the change keeps a marker, for a change of more tools than the provider's lookback.
+        expect(
+            ((payload.messages.at(-2) as MessageParam).content as { cache_control?: unknown }[]).at(-1)?.cache_control,
+        ).toEqual({
+            type: 'ephemeral',
+        });
+    });
+
+    it('never marks a system message that is not only a tool change', () => {
+        const { payload } = getClaudePayload(
+            { model: MODEL, prompt_cache_key: 'agent-run' },
+            {
+                messages: [
+                    { role: 'user', content: [{ type: 'text', text: 'Say OK.' }] },
+                    {
+                        role: 'system',
+                        clear_at: 'next_user_message',
+                        content: [{ type: 'text', text: 'Keep it brief.' }],
+                    } as unknown as MessageParam,
+                ],
+            },
+        );
+        expect(JSON.stringify(payload.messages.at(-1))).not.toContain('cache_control');
+        expect((payload.messages[0].content as { cache_control?: unknown }[]).at(-1)?.cache_control).toEqual({
+            type: 'ephemeral',
+        });
     });
 
     it('logs when declared tools override a caller tool choice', () => {

@@ -283,9 +283,10 @@ describe('Claude agent prompt caching', () => {
         },
     );
 
-    it.each(['anthropic', 'vertexai', 'bedrock'])(
-        'caches the tools a skill unlocks on the unlock request, and reads them on the next (%s)',
-        async (provider) => {
+    // 24 unlocked tools put the unlock request's tail more than 20 blocks past the previous request's entry.
+    it.each(['anthropic', 'vertexai', 'bedrock'].flatMap((provider) => [2, 24].map((count) => ({ provider, count }))))(
+        'caches the tools a skill unlocks on the unlock request, and reads them on the next ($provider, $count tools)',
+        async ({ provider, count }) => {
             const model = 'claude-sonnet-5-5';
             const tool = (name: string) => ({
                 name,
@@ -293,14 +294,14 @@ describe('Claude agent prompt caching', () => {
                 input_schema: { type: 'object' as const, properties: {} },
             });
             const loaded = [tool('learn_search')];
-            const unlocked = [tool('search'), tool('fetch')];
+            const unlocked = Array.from({ length: count }, (_, index) => tool(`unlocked_${index}`));
             const payloads: Payload[] = [];
             let conversation: unknown;
             let prompt: ClaudePrompt = {
                 system: [{ type: 'text', text: 'You are a test agent.' }],
                 messages: [{ role: 'user', content: [{ type: 'text', text: 'Find the contract.' }] }],
             };
-            const calls = ['learn_search', 'search', 'fetch'];
+            const calls = ['learn_search', 'unlocked_0', 'unlocked_1'];
             for (const [request, name] of calls.entries()) {
                 const response = assistantMessage(
                     model,
@@ -340,17 +341,20 @@ describe('Claude agent prompt caching', () => {
             }
 
             // The unlock request ends with the tool-change system message: its last block carries the tail marker,
-            // so the tools it adds are written with the rest of the request.
+            // so the tools it adds are written with the rest of the request. The turn before it is marked too.
             const unlock = payloads[1];
             const lastMessage = unlock.messages.at(-1) as MessageParam;
             expect(lastMessage.role).toBe('system');
             const lastBlocks = lastMessage.content as { type: string; cache_control?: unknown }[];
-            expect(lastBlocks.map((block) => block.type)).toEqual(['tool_addition', 'tool_addition']);
+            expect(lastBlocks.map((block) => block.type)).toEqual(Array(count).fill('tool_addition'));
             expect(lastBlocks.at(-1)?.cache_control).toBeDefined();
-            expect(markers(unlock)).toHaveLength(2);
+            const beforeChange = (unlock.messages.at(-2) as MessageParam).content as { cache_control?: unknown }[];
+            expect(beforeChange.at(-1)?.cache_control).toBeDefined();
+            expect(markers(unlock)).toHaveLength(3);
 
-            // The next request reads the whole unlock request, tool changes included.
+            // The unlock request reads the whole previous request, and the next one reads the whole unlock request.
             const reads = simulateCache(payloads);
+            expect(reads[1]).toBe(cachedBlocks(payloads[0]).length - 1);
             expect(reads[2]).toBe(cachedBlocks(unlock).length - 1);
         },
     );
