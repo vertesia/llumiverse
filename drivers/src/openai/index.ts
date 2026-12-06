@@ -550,7 +550,7 @@ export class OpenAIResponsesProtocol {
                 ),
                 tool_choice: model_options?.image_generation?.force
                     ? { type: 'image_generation' }
-                    : requestToolChoice(tracked, useTools, toolChoice),
+                    : requestToolChoice(tracked, useTools, toolChoice, !!model_options?.image_generation),
                 parallel_tool_calls: useTools ? model_options?.parallel_tool_calls : undefined,
                 text: buildResponseTextConfig(
                     parsedSchema,
@@ -707,7 +707,7 @@ export class OpenAIResponsesProtocol {
                 ),
                 tool_choice: model_options?.image_generation?.force
                     ? { type: 'image_generation' }
-                    : requestToolChoice(tracked, useTools, toolChoice),
+                    : requestToolChoice(tracked, useTools, toolChoice, !!model_options?.image_generation),
                 parallel_tool_calls: useTools ? model_options?.parallel_tool_calls : undefined,
                 text: buildResponseTextConfig(
                     parsedSchema,
@@ -750,10 +750,12 @@ export class OpenAIResponsesProtocol {
 
         completion.conversation = res.output.length
             ? finalizeOpenAIResponsesConversation(conversation, res.output, options, false, tracked.meta)
-            : withOpenAIConversationMeta(
-                  updateConversation(conversation, createAssistantMessageFromCompletion(completion)),
-                  tracked.meta,
-              );
+            : (incrementConversationTurn(
+                  withOpenAIConversationMeta(
+                      updateConversation(conversation, createAssistantMessageFromCompletion(completion)),
+                      tracked.meta,
+                  ),
+              ) as ResponseInputItem[]);
 
         return completion;
     }
@@ -1305,7 +1307,14 @@ export function buildOpenAIResponsesStreamingConversation(
         currentTurn,
         textMaxTokens: options.stripTextMaxTokens,
     };
-    let processedConversation = stripBase64ImagesFromConversation(conversation, stripOptions);
+    // As in finalizeOpenAIResponsesConversation, images stay while the agent works on the latest request.
+    const items = unwrapConversationArray<ResponseInputItem>(conversation) ?? conversation;
+    const activeTurnStart = openAIActiveTurnStart(items);
+    const activeTurn = new Set<unknown>(activeTurnStart >= 0 ? items.slice(activeTurnStart) : []);
+    let processedConversation = stripBase64ImagesFromConversation(conversation, {
+        ...stripOptions,
+        preserveSubtree: (value) => activeTurn.has(value),
+    });
     processedConversation = truncateLargeTextInConversation(processedConversation, stripOptions);
     processedConversation = stripHeartbeatsFromConversation(processedConversation, {
         keepForTurns: options.stripHeartbeatsAfterTurns ?? 1,
@@ -1956,8 +1965,15 @@ function requestToolChoice(
     tracked: TrackedOpenAIToolChanges,
     useTools: boolean,
     toolChoice: OpenAI.Responses.ResponseCreateParams['tool_choice'],
+    imageGeneration: boolean,
 ): OpenAI.Responses.ResponseCreateParams['tool_choice'] {
-    if (tracked.changes) return openAIToolChoiceForAllowed(useTools ? toolChoice : undefined, tracked.changes.allowed);
+    if (tracked.changes) {
+        return openAIToolChoiceForAllowed(
+            useTools ? toolChoice : undefined,
+            tracked.changes.allowed,
+            imageGeneration ? [{ type: 'image_generation' }] : [],
+        );
+    }
     return useTools ? toolChoice : undefined;
 }
 
@@ -1976,6 +1992,16 @@ function updateConversation(conversation: unknown, items: ResponseInputItem[]): 
     return [...convArray, ...items];
 }
 
+/**
+ * The index of the latest request the agent is still working on: the last user message, when the conversation ends
+ * in a tool call. -1 once the model has answered.
+ */
+function openAIActiveTurnStart(items: ResponseInputItem[]): number {
+    const last = items.findLast((item) => item.type !== 'reasoning');
+    if (last?.type !== 'function_call') return -1;
+    return items.findLastIndex((item) => 'role' in item && item.role === 'user');
+}
+
 function finalizeOpenAIResponsesConversation(
     conversation: ResponseInputItem[],
     output: OpenAI.Responses.ResponseOutputItem[],
@@ -1989,12 +2015,18 @@ function finalizeOpenAIResponsesConversation(
     const trimmed = compacted ? (output as ResponseInputItem[]) : trimOpenAIConversationToCompaction(updated);
     // A new compaction item supersedes the `additional_tools` items before it, so the next request declares its tools
     // again (the compaction already restarts the cache).
-    let completed = withOpenAIConversationMeta(
+    const items =
         trimmed.length === updated.length || compacted
             ? trimmed
-            : trimmed.filter((i) => !isOpenAIAdditionalToolsItem(i)),
+            : trimmed.filter((i) => !isOpenAIAdditionalToolsItem(i));
+    let completed = withOpenAIConversationMeta(
+        items,
         trimmed.length === updated.length && !compacted ? meta : withoutOpenAIToolState(meta),
     );
+    // Images stay while the agent is still working on the latest request, as in the Claude drivers: only the turns
+    // it has answered lose them once the conversation reaches stripImagesAfterTurns.
+    const activeTurnStart = openAIActiveTurnStart(items);
+    const activeTurn = new Set<unknown>(activeTurnStart >= 0 ? items.slice(activeTurnStart) : []);
     completed = incrementConversationTurn(completed) as ResponseInputItem[];
     const currentTurn = getConversationMeta(completed).turnNumber;
     const preserveSubtree = (value: unknown): boolean => {
@@ -2021,7 +2053,10 @@ function finalizeOpenAIResponsesConversation(
             getConversationMeta(completed),
         ) as ResponseInputItem[];
     }
-    let processed = stripBase64ImagesFromConversation(completed, stripOptions);
+    let processed = stripBase64ImagesFromConversation(completed, {
+        ...stripOptions,
+        preserveSubtree: (value) => activeTurn.has(value) || preserveSubtree(value),
+    });
     processed = truncateLargeTextInConversation(processed, {
         ...stripOptions,
         preserveSubtree: (value) =>

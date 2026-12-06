@@ -58,6 +58,8 @@ interface Turn {
     tool_choice?: string;
     required_tool_name?: string;
     compact?: boolean;
+    image_generation?: boolean;
+    stripImagesAfterTurns?: number;
 }
 
 /** Runs turns in order, passing each returned conversation to the next, and returns every request sent. */
@@ -80,21 +82,24 @@ async function conversation(turns: Turn[]): Promise<{ requests: Request[]; conve
             conversation: stored,
             tools: turn.tools,
             ...(turn.compact && { compact_conversation: {} }),
+            ...(turn.stripImagesAfterTurns !== undefined && { stripImagesAfterTurns: turn.stripImagesAfterTurns }),
             model_options: {
                 _option_id: 'openai-thinking' as const,
                 ...(turn.tool_choice && { tool_choice: turn.tool_choice }),
                 ...(turn.required_tool_name && { required_tool_name: turn.required_tool_name }),
+                ...(turn.image_generation && { image_generation: { model: 'gpt-image-2' } }),
             },
         };
-        const prompt = turn.prompt ?? [{ role: 'user', content: 'Next.' }];
+        // Raw Responses items, as the driver sends them after formatting the prompt.
+        const prompt = structuredClone(turn.prompt ?? [{ role: 'user', content: 'Next.' }]) as Input;
         if (turn.streaming) {
-            const stream = await driver.stream(prompt as never, options as never);
+            const stream = await driver.requestTextCompletionStream(prompt, options as never);
             for await (const _chunk of stream) {
                 // Consume the provider stream.
             }
-            stored = stream.completion?.conversation;
+            stored = await stream.finalizeConversation?.();
         } else {
-            stored = (await driver.execute(prompt as never, options as never)).conversation;
+            stored = (await driver.requestTextCompletion(prompt, options as never)).conversation;
         }
     }
     return { requests, conversation: stored };
@@ -184,6 +189,57 @@ describe('OpenAI tool changes', () => {
         expect(requests[1].tool_choice).toBe('none');
         expect(requests[1].input.map((item) => (item as { type?: string }).type)).toContain('function_call');
         expect(toolState(stored)?.declared.map((t) => t.name)).toEqual(['fetch']);
+    });
+
+    it('keeps the image generation tool callable when the function tools narrow', async () => {
+        const { requests } = await conversation([
+            { tools: [fetch, search], image_generation: true },
+            { tools: [fetch], image_generation: true },
+            { tools: undefined, image_generation: true },
+        ]);
+
+        expect(requests[1].tool_choice).toEqual({
+            type: 'allowed_tools',
+            mode: 'auto',
+            tools: [{ type: 'function', name: 'fetch' }, { type: 'image_generation' }],
+        });
+        expect(requests[2].tool_choice).toEqual({
+            type: 'allowed_tools',
+            mode: 'auto',
+            tools: [{ type: 'image_generation' }],
+        });
+        expect(requests[2].tools?.map((t) => t.type)).toEqual(['function', 'function', 'image_generation']);
+    });
+
+    it('keeps images until the agent answers the request it is working on', async () => {
+        const screenshot = (id: string) => ({
+            type: 'function_call_output',
+            call_id: id,
+            output: [{ type: 'input_image', image_url: `data:image/png;base64,${'a'.repeat(2000)}` }],
+        });
+        const turns: Turn[] = [
+            [[{ role: 'user', content: 'Look at the pages.' }], 'c1'],
+            [[screenshot('c1')], 'c2'],
+            [[screenshot('c2')], 'c3'],
+        ].map(([prompt, next]) => ({
+            tools: [fetch],
+            prompt: prompt as Input,
+            output: [call('fetch', next as string)],
+            stripImagesAfterTurns: 2,
+        }));
+        const working = await conversation(turns);
+        expect(JSON.stringify(working.conversation)).not.toContain('[Image removed');
+
+        const answered = await conversation([
+            ...turns,
+            {
+                tools: [fetch],
+                prompt: [screenshot('c3')] as Input,
+                output: [assistant('Done.')],
+                stripImagesAfterTurns: 2,
+            },
+        ]);
+        expect(JSON.stringify(answered.conversation)).not.toContain('base64,aaaa');
     });
 
     it('declares the requested tools again when a definition changes', async () => {

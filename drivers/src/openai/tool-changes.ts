@@ -130,20 +130,21 @@ export function applyOpenAIToolChanges(
 
 /**
  * The tool choice for a request whose callable tools are narrower than the declared ones: `none` when it allows no
- * tool, a named function as requested, otherwise `allowed_tools` in the requested mode.
+ * tool, a named function as requested, otherwise `allowed_tools` in the requested mode. Hosted tools the request also
+ * carries (image generation) stay callable. This translates the requested tool set rather than changing it: the model
+ * can call exactly the tools the caller offered.
  */
 export function openAIToolChoiceForAllowed(
     toolChoice: OpenAI.Responses.ResponseCreateParams['tool_choice'],
     allowed: string[] | undefined,
+    hostedTools: Array<{ type: string }> = [],
 ): OpenAI.Responses.ResponseCreateParams['tool_choice'] {
     if (!allowed) return toolChoice;
-    if (!allowed.length || toolChoice === 'none') return 'none';
+    if (toolChoice === 'none') return 'none';
     if (toolChoice && typeof toolChoice === 'object') return toolChoice;
-    return {
-        type: 'allowed_tools',
-        mode: toolChoice === 'required' ? 'required' : 'auto',
-        tools: allowed.map((name) => ({ type: 'function', name })),
-    };
+    const tools = [...allowed.map((name) => ({ type: 'function', name })), ...hostedTools];
+    if (!tools.length) return 'none';
+    return { type: 'allowed_tools', mode: toolChoice === 'required' ? 'required' : 'auto', tools };
 }
 
 /** Every tool the model has been offered in the conversation, by name, with its current definition. */
