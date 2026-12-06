@@ -427,7 +427,7 @@ describe('append-only Claude tool changes', () => {
         });
     });
 
-    it('keeps agent cache breakpoints off tool-change messages', () => {
+    it('puts the agent tail breakpoint on a trailing tool-change message', () => {
         const declared = applyClaudeToolChanges(start(), [tool('a') as Tool]);
         const prompt = applyClaudeToolChanges(
             { ...declared, messages: [...declared.messages, { role: 'user', content: 'more' }] },
@@ -437,8 +437,11 @@ describe('append-only Claude tool changes', () => {
             { model: MODEL, tools: [tool('a'), tool('b')], prompt_cache_key: 'agent-run' },
             prompt,
         );
-        const system = payload.messages.find((m) => m.role === 'system');
-        expect(JSON.stringify(system)).not.toContain('cache_control');
+        // The deferred definition is rendered at its tool_addition block, so the tail marker goes after it.
+        const system = payload.messages.at(-1) as MessageParam;
+        expect(system.role).toBe('system');
+        expect((system.content as { cache_control?: unknown }[]).at(-1)?.cache_control).toEqual({ type: 'ephemeral' });
+        expect(JSON.stringify(payload.messages.slice(0, -1))).not.toContain('cache_control');
     });
 
     it('logs when declared tools override a caller tool choice', () => {

@@ -283,6 +283,78 @@ describe('Claude agent prompt caching', () => {
         },
     );
 
+    it.each(['anthropic', 'vertexai', 'bedrock'])(
+        'caches the tools a skill unlocks on the unlock request, and reads them on the next (%s)',
+        async (provider) => {
+            const model = 'claude-sonnet-5-5';
+            const tool = (name: string) => ({
+                name,
+                description: `The ${name} tool.`,
+                input_schema: { type: 'object' as const, properties: {} },
+            });
+            const loaded = [tool('learn_search')];
+            const unlocked = [tool('search'), tool('fetch')];
+            const payloads: Payload[] = [];
+            let conversation: unknown;
+            let prompt: ClaudePrompt = {
+                system: [{ type: 'text', text: 'You are a test agent.' }],
+                messages: [{ role: 'user', content: [{ type: 'text', text: 'Find the contract.' }] }],
+            };
+            const calls = ['learn_search', 'search', 'fetch'];
+            for (const [request, name] of calls.entries()) {
+                const response = assistantMessage(
+                    model,
+                    [
+                        { type: 'thinking', thinking: `plan ${request}`, signature: `sig-${request}` },
+                        { type: 'tool_use', id: `call-${request}`, name, input: {} },
+                    ],
+                    'tool_use',
+                );
+                const stream = vi.fn((_payload: Payload) => claudeSdkStream([], response));
+                const completion = await executeClaudeCompletion(
+                    { messages: { stream } } as never,
+                    prompt,
+                    {
+                        model,
+                        prompt_cache_key: 'agent-skill-unlock',
+                        model_options: { effort: 'low' } as never,
+                        tools: request === 0 ? loaded : [...loaded, ...unlocked],
+                        ...(request === 0 && { standby_tools: unlocked }),
+                        conversation,
+                    },
+                    undefined,
+                    provider,
+                );
+                payloads.push(stream.mock.calls[0][0]);
+                conversation = completion.conversation;
+                prompt = {
+                    messages: [
+                        {
+                            role: 'user',
+                            content: [
+                                { type: 'tool_result', tool_use_id: `call-${request}`, content: `result ${request}` },
+                            ],
+                        },
+                    ],
+                };
+            }
+
+            // The unlock request ends with the tool-change system message: its last block carries the tail marker,
+            // so the tools it adds are written with the rest of the request.
+            const unlock = payloads[1];
+            const lastMessage = unlock.messages.at(-1) as MessageParam;
+            expect(lastMessage.role).toBe('system');
+            const lastBlocks = lastMessage.content as { type: string; cache_control?: unknown }[];
+            expect(lastBlocks.map((block) => block.type)).toEqual(['tool_addition', 'tool_addition']);
+            expect(lastBlocks.at(-1)?.cache_control).toBeDefined();
+            expect(markers(unlock)).toHaveLength(2);
+
+            // The next request reads the whole unlock request, tool changes included.
+            const reads = simulateCache(payloads);
+            expect(reads[2]).toBe(cachedBlocks(unlock).length - 1);
+        },
+    );
+
     it('keeps heartbeats in a cached conversation', async () => {
         const { payloads } = await runAgent('claude-sonnet-4-6', 'anthropic', 3, 150);
         const final = JSON.stringify(payloads.at(-1));

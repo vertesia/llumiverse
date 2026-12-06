@@ -172,10 +172,12 @@ export function claudeHeartbeatKeepTurns(options: ExecutionOptions): number {
     return isClaudePromptCacheEnabled(options) ? Infinity : (options.stripHeartbeatsAfterTurns ?? 1);
 }
 
-/** The last block of a message that can carry cache_control: thinking and empty text blocks cannot. */
+/**
+ * The last block of a message that can carry cache_control: thinking and empty text blocks cannot. A tool-change
+ * system message's `tool_addition` / `tool_removal` blocks can.
+ */
 function lastCacheableBlock(message: MessageParam): { cache_control?: unknown } | undefined {
-    // Breakpoints go on conversation turns, not on tool-change system messages.
-    if (message.role === 'system' || !Array.isArray(message.content)) return undefined;
+    if (!Array.isArray(message.content)) return undefined;
     const block = message.content.findLast(
         (block) =>
             block.type !== 'thinking' && block.type !== 'redacted_thinking' && !(block.type === 'text' && !block.text),
@@ -195,7 +197,10 @@ function isPlainUserTurn(message: MessageParam): boolean {
  * iteration. Breakpoints:
  * - the static prefix: the last system block, or the last tool loaded up front when there is no system prompt;
  * - the tail: the last block of the conversation. It moves every request; the provider's lookback (about 20
- *   blocks, a run of tool_use or tool_result blocks counting as one) finds the previous request's entry;
+ *   blocks, a run of tool_use or tool_result blocks counting as one) finds the previous request's entry. When a
+ *   request ends with a tool-change system message (a skill unlocking tools), the tail is its last block: the
+ *   provider renders a deferred tool's definition where its `tool_addition` block sits, so a marker on the turn
+ *   before it would leave every unlocked definition unwritten, and the next request would write them again;
  * - with `markUserTurns`, for models whose earlier-turn thinking is pruned (see pruneClaudeThinking), the two latest
  *   plain user turns before the tail. Pruning rewrites history at turn boundaries: an answer drops the finished tool
  *   loop's thinking, and the first response to the next user turn drops that answer's. Everything up to the user
