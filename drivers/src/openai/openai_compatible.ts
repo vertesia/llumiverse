@@ -132,13 +132,19 @@ function isCompatibleAPIError(error: unknown): error is CompatibleAPIError {
     );
 }
 
+/**
+ * Billing codes OpenAI returns with a 429. They do not clear on retry: the account needs credits or a
+ * higher quota. `credit_balance_exhausted` is the prepaid-credit form of `insufficient_quota`.
+ */
+const BILLING_EXHAUSTED_ERROR_CODES = new Set(['insufficient_quota', 'credit_balance_exhausted']);
+
 function isCompatibleErrorRetryable(
     error: unknown,
     httpStatusCode: number | undefined,
     errorCode: string | null | undefined,
     errorType: string | undefined,
 ): boolean | undefined {
-    if (error instanceof RateLimitError) return errorCode !== 'insufficient_quota';
+    if (error instanceof RateLimitError) return !BILLING_EXHAUSTED_ERROR_CODES.has(errorCode ?? '');
 
     if (
         error instanceof InternalServerError ||
@@ -163,13 +169,8 @@ function isCompatibleErrorRetryable(
     if (errorCode) {
         if (['timeout', 'server_error', 'service_unavailable', 'rate_limit_exceeded'].includes(errorCode)) return true;
         if (
-            [
-                'invalid_api_key',
-                'invalid_request_error',
-                'model_not_found',
-                'insufficient_quota',
-                'invalid_model',
-            ].includes(errorCode) ||
+            BILLING_EXHAUSTED_ERROR_CODES.has(errorCode) ||
+            ['invalid_api_key', 'invalid_request_error', 'model_not_found', 'invalid_model'].includes(errorCode) ||
             errorCode.includes('invalid_')
         ) {
             return false;
