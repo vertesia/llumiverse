@@ -19,6 +19,7 @@ import {
     type ModelSearchPayload,
     type PromptSegment,
     Providers,
+    setConversationMeta,
     stripBase64ImagesFromConversation,
     stripHeartbeatsFromConversation,
     type ToolUse,
@@ -629,8 +630,10 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
             });
         }
 
-        // Increment turn counter
-        conversation = incrementConversationTurn(conversation) as Content[];
+        // Increment turn counter, from the turn the stored conversation reached
+        conversation = incrementConversationTurn(
+            setConversationMeta(conversation, getConversationMeta(options.conversation)),
+        ) as Content[];
 
         // Apply stripping based on options
         const currentTurn = getConversationMeta(conversation).turnNumber;
@@ -744,8 +747,10 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
             system: existingSystem,
         };
 
-        // Increment turn counter
-        const withTurn = incrementConversationTurn(conversation);
+        // Increment turn counter, from the turn the stored conversation reached
+        const withTurn = incrementConversationTurn(
+            setConversationMeta(conversation, getConversationMeta(options.conversation)),
+        );
 
         // Apply stripping based on options
         const currentTurn = getConversationMeta(withTurn).turnNumber;

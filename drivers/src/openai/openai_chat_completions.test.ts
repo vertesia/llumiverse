@@ -836,6 +836,28 @@ describe('OpenAIChatCompletionsProtocol', () => {
         ]);
     });
 
+    it('counts turns from the stored conversation', async () => {
+        const model = new TestOpenAIChatCompletionsProtocol({
+            id: 'chatcmpl-1',
+            object: 'chat.completion',
+            created: 1,
+            model: 'test/model',
+            choices: [
+                { index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop', logprobs: null },
+            ],
+        });
+        let conversation: unknown;
+        for (const turn of [1, 2, 3]) {
+            const prompt: OpenAIChatCompletionsPrompt = {
+                _is_openai_chat_completions: true,
+                messages: [{ role: 'user', content: `turn ${turn}` }],
+            };
+            conversation = (await model.requestTextCompletion(undefined, prompt, { ...options, conversation }))
+                .conversation;
+            expect(getConversationMeta(conversation).turnNumber).toBe(turn);
+        }
+    });
+
     it('does not treat every compatible reasoning field as an immutable history chain', async () => {
         const model = new TestOpenAIChatCompletionsProtocol({
             id: 'chatcmpl-reasoning',

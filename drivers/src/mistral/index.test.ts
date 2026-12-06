@@ -1,4 +1,11 @@
-import { Base64DataSource, type ExecutionOptions, ModelType, PromptRole, Providers } from '@llumiverse/core';
+import {
+    Base64DataSource,
+    type ExecutionOptions,
+    getConversationMeta,
+    ModelType,
+    PromptRole,
+    Providers,
+} from '@llumiverse/core';
 import { InvalidRequestError, RequestTimeoutError } from '@mistralai/mistralai/models/errors';
 import { describe, expect, it, vi } from 'vitest';
 import { MistralAIDriver } from './index.js';
@@ -21,6 +28,26 @@ describe('MistralAIDriver official SDK transport', () => {
         );
 
         expect(complete.mock.calls[0][1]).toEqual({ signal: undefined, timeoutMs: 1_800_000 });
+    });
+
+    it('counts turns from the stored conversation', async () => {
+        const driver = new MistralAIDriver({ apiKey: 'test-key' });
+        Object.defineProperty(driver.client.chat, 'complete', {
+            value: vi.fn(async () => ({
+                choices: [{ index: 0, finishReason: 'stop', message: { role: 'assistant', content: 'done' } }],
+                usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+            })),
+        });
+        let conversation: unknown;
+        for (const turn of [1, 2, 3]) {
+            conversation = (
+                await driver.requestTextCompletion(
+                    { messages: [{ role: 'user', content: `turn ${turn}` }] },
+                    { model: 'mistral-small-latest', conversation },
+                )
+            ).conversation;
+            expect(getConversationMeta(conversation).turnNumber).toBe(turn);
+        }
     });
 
     it('enriches standard inference listings through the shared model directory', async () => {

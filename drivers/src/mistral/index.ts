@@ -26,6 +26,7 @@ import {
     Providers,
     ReplayedToolNames,
     readStreamAsBase64,
+    setConversationMeta,
     stripBase64ImagesFromConversation,
     stripHeartbeatsFromConversation,
     type TextFallbackOptions,
@@ -575,7 +576,13 @@ function finalizeMistralConversation(
     message: ChatCompletionRequestMessage,
     options: ExecutionOptions,
 ): MistralPrompt {
-    let completed = incrementConversationTurn({ messages: [...conversation.messages, message] }) as MistralPrompt;
+    // Count from the turn the stored conversation reached: the conversation is rebuilt without its metadata.
+    let completed = incrementConversationTurn(
+        setConversationMeta(
+            { messages: [...conversation.messages, message] },
+            getConversationMeta(options.conversation),
+        ),
+    ) as MistralPrompt;
     const currentTurn = getConversationMeta(completed).turnNumber;
     const preserveSubtree = (value: unknown): boolean => {
         if (!value || typeof value !== 'object') return false;

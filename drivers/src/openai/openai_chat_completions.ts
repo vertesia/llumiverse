@@ -32,6 +32,7 @@ import {
     Providers,
     ReplayedToolNames,
     readStreamAsBase64,
+    setConversationMeta,
     stripBase64ImagesFromConversation,
     stripHeartbeatsFromConversation,
     type TextFallbackOptions,
@@ -1039,7 +1040,10 @@ function finalizeOpenAIChatCompletionsConversation(
     conversation: OpenAIChatCompletionsPrompt,
     options: ExecutionOptions,
 ): OpenAIChatCompletionsPrompt {
-    conversation = incrementConversationTurn(conversation) as OpenAIChatCompletionsPrompt;
+    // Count from the turn the stored conversation reached: the conversation is rebuilt without its metadata.
+    conversation = incrementConversationTurn(
+        setConversationMeta(conversation, getConversationMeta(options.conversation)),
+    ) as OpenAIChatCompletionsPrompt;
     const reasoningPolicy = getOpenAIChatReasoningReplayPolicy(options.model);
     if (reasoningPolicy === 'omit') {
         conversation = { ...conversation, messages: conversation.messages.map(withoutOpenAIChatReasoning) };

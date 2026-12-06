@@ -14,7 +14,13 @@
  */
 
 import { FinishReason } from '@google/genai';
-import { type DataSource, type ExecutionOptions, PromptRole, type PromptSegment } from '@llumiverse/core';
+import {
+    type DataSource,
+    type ExecutionOptions,
+    getConversationMeta,
+    PromptRole,
+    type PromptSegment,
+} from '@llumiverse/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { GenerateContentPrompt, VertexAIDriver } from '../index.js';
 import {
@@ -665,5 +671,40 @@ describe('Nano Banana image requests', () => {
         if (streaming) await model.requestTextCompletionStream(driver, prompt, options);
         else await model.requestTextCompletion(driver, prompt, options);
         expect(getClient).toHaveBeenCalledWith('global', undefined, undefined);
+    });
+});
+
+describe('GeminiModelDefinition - turn count', () => {
+    it.each([false, true])('counts turns from the stored conversation (streaming: %s)', async (streaming) => {
+        const modelDef = new GeminiModelDefinition('gemini-3-flash');
+        const driver = makeDriver({
+            generateContent: async () => structuredClone(mockNonStreamingResponse),
+            generateContentStream: async () =>
+                (async function* () {
+                    yield structuredClone(mockStreamingChunk);
+                })(),
+        });
+        const image = { inlineData: { data: 'a'.repeat(1001), mimeType: 'image/png' } };
+        let conversation: unknown;
+        for (const turn of [1, 2, 3]) {
+            const prompt = { contents: [{ role: 'user', parts: [{ text: `turn ${turn}` }, image] }] };
+            const options = {
+                model: 'publishers/google/models/gemini-3-flash',
+                conversation,
+                stripImagesAfterTurns: 3,
+            };
+            if (streaming) {
+                const stream = await modelDef.requestTextCompletionStream(driver, prompt, options);
+                for await (const _chunk of stream) {
+                    // Consume the stream.
+                }
+                conversation = await (stream as { finalizeConversation: () => unknown }).finalizeConversation();
+            } else {
+                conversation = (await modelDef.requestTextCompletion(driver, prompt, options)).conversation;
+            }
+            expect(getConversationMeta(conversation).turnNumber).toBe(turn);
+            // Images are kept for the turns before stripImagesAfterTurns, then removed.
+            expect(JSON.stringify(conversation).includes('[Image removed from conversation history]')).toBe(turn >= 3);
+        }
     });
 });

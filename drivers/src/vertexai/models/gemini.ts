@@ -52,6 +52,7 @@ import {
     ReplayedToolNames,
     readStreamAsBase64,
     type StatelessExecutionOptions,
+    setConversationMeta,
     stripBase64ImagesFromConversation,
     stripHeartbeatsFromConversation,
     type ToolDefinition,
@@ -493,7 +494,10 @@ function finalizeGeminiConversation(
     options: ExecutionOptions,
 ): GenerateContentPrompt['contents'] {
     let completed = assistantContent ? updateConversation(conversation, [assistantContent]) : conversation;
-    completed = incrementConversationTurn(completed) as Content[];
+    // Count from the turn the stored conversation reached: the history is read as a plain array, without its metadata.
+    completed = incrementConversationTurn(
+        setConversationMeta(completed, getConversationMeta(options.conversation)),
+    ) as Content[];
     const currentTurn = getConversationMeta(completed).turnNumber;
     const preserveSubtree = (value: unknown): boolean => {
         if (!value || typeof value !== 'object') return false;
