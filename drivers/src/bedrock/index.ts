@@ -232,17 +232,26 @@ function hasBedrockReasoningSignature(conversation: ConverseRequest): boolean {
 }
 
 /**
- * The messages of the request the model is still working on: from the last user message that is not a tool result,
- * when the conversation ends in a tool call. Empty once the model has answered. Images stay in these messages, as in
- * the Claude drivers, so a model in the middle of a tool loop keeps seeing what its tools returned.
+ * A `preserveSubtree` predicate that keeps the messages of the request the model is still working on, and anything
+ * `also` matches. Those messages run from the last user message that is not a tool result, when the conversation ends
+ * in a tool call; none once the model has answered. As in the Claude drivers, a model in the middle of a tool loop
+ * keeps seeing what its tools returned. The predicate matches the conversation's own message objects, so build it
+ * again after a pass that copies them.
  */
-function bedrockActiveTurn(messages: Message[] | undefined): Set<unknown> {
-    const last = messages?.at(-1);
-    if (!messages || last?.role !== 'assistant' || !last.content?.some((block) => 'toolUse' in block)) return new Set();
-    const start = messages.findLastIndex(
-        (message) => message.role === 'user' && !message.content?.some((block) => 'toolResult' in block),
-    );
-    return new Set(start >= 0 ? messages.slice(start) : []);
+function preserveBedrockActiveTurn(
+    conversation: unknown,
+    also: (value: unknown) => boolean = () => false,
+): (value: unknown) => boolean {
+    const messages = (conversation as ConverseRequest).messages ?? [];
+    const last = messages.at(-1);
+    const looping = last?.role === 'assistant' && last.content?.some((block) => 'toolUse' in block);
+    const start = looping
+        ? messages.findLastIndex(
+              (message) => message.role === 'user' && !message.content?.some((block) => 'toolResult' in block),
+          )
+        : -1;
+    const active = new Set<unknown>(start >= 0 ? messages.slice(start) : []);
+    return (value) => active.has(value) || also(value);
 }
 
 function finalizeBedrockConversation(
@@ -260,7 +269,7 @@ function finalizeBedrockConversation(
         messages: [replayMessage],
         modelId: conversation.modelId,
     });
-    // Count from the turn the stored conversation reached: updateConversation builds a new request without its metadata.
+    // Count from the turn the stored conversation reached: updateConversation drops the metadata.
     completed = incrementConversationTurn(
         setConversationMeta(completed, getConversationMeta(options.conversation)),
     ) as ConverseRequest;
@@ -279,17 +288,16 @@ function finalizeBedrockConversation(
         keepForTurns: options.stripImagesAfterTurns ?? Infinity,
         currentTurn,
         textMaxTokens: options.stripTextMaxTokens,
-        preserveSubtree: isBedrockReasoningBlock,
+        preserveSubtree: preserveBedrockActiveTurn(completed, isBedrockReasoningBlock),
     };
-    const activeTurn = bedrockActiveTurn(completed.messages);
-    let processed = stripBinaryFromConversation(completed, {
-        ...stripOptions,
-        preserveSubtree: (value) => activeTurn.has(value) || isBedrockReasoningBlock(value),
-    });
-    processed = truncateLargeTextInConversation(processed, stripOptions);
+    let processed = stripBinaryFromConversation(completed, stripOptions);
+    // Serialization copies every message; the passes below return the ones they keep as they are.
+    const preserveSubtree = preserveBedrockActiveTurn(processed, isBedrockReasoningBlock);
+    processed = truncateLargeTextInConversation(processed, { ...stripOptions, preserveSubtree });
     processed = stripHeartbeatsFromConversation(processed, {
         keepForTurns: options.stripHeartbeatsAfterTurns ?? 1,
         currentTurn,
+        preserveSubtree,
     });
     return processed as ConverseRequest;
 }
@@ -1536,17 +1544,19 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             keepForTurns: options.stripImagesAfterTurns ?? Infinity,
             currentTurn,
             textMaxTokens: options.stripTextMaxTokens,
+            // The latest request keeps its images, text and heartbeats while the model works on it.
+            preserveSubtree: preserveBedrockActiveTurn(conversation),
         };
-        // Images stay while the model works on the latest request (see bedrockActiveTurn).
-        const activeTurn = bedrockActiveTurn(conversation.messages);
-        let processedConversation = stripBinaryFromConversation(conversation, {
+        let processedConversation = stripBinaryFromConversation(conversation, stripOptions);
+        const preserveSubtree = preserveBedrockActiveTurn(processedConversation);
+        processedConversation = truncateLargeTextInConversation(processedConversation, {
             ...stripOptions,
-            preserveSubtree: (value) => activeTurn.has(value),
+            preserveSubtree,
         });
-        processedConversation = truncateLargeTextInConversation(processedConversation, stripOptions);
         processedConversation = stripHeartbeatsFromConversation(processedConversation, {
             keepForTurns: options.stripHeartbeatsAfterTurns ?? 1,
             currentTurn,
+            preserveSubtree,
         });
 
         return processedConversation as ConverseRequest;

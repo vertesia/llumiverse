@@ -22,7 +22,10 @@ const answer: Message = { role: 'assistant', content: [{ text: 'Done.' }] };
 const toolCall: Message = { role: 'assistant', content: [{ toolUse: { toolUseId: 'c1', name: 'look', input: {} } }] };
 
 /** Runs turns in order, passing each stored conversation (as JSON, as a caller stores it) to the next. */
-async function run(turns: { prompt: Message; reply: Message }[]): Promise<unknown> {
+async function run(
+    turns: { prompt: Message; reply: Message }[],
+    strip: { stripImagesAfterTurns?: number; stripTextMaxTokens?: number } = { stripImagesAfterTurns: 2 },
+): Promise<unknown> {
     const replies = turns.map((turn) => turn.reply);
     const converse = vi.fn(async (_request: ConverseRequest) => reply(replies.shift() as Message));
     const driver = new BedrockDriver({ region: 'us-east-1' });
@@ -31,7 +34,7 @@ async function run(turns: { prompt: Message; reply: Message }[]): Promise<unknow
     let conversation: unknown;
     for (const turn of turns) {
         const prompt = { modelId: MODEL, messages: [turn.prompt] };
-        const options = { model: MODEL, tools, conversation, stripImagesAfterTurns: 2 };
+        const options = { model: MODEL, tools, conversation, ...strip };
         conversation = (await driver.requestTextCompletion(prompt, options)).conversation;
         conversation = JSON.parse(JSON.stringify(conversation));
     }
@@ -62,9 +65,27 @@ describe('Bedrock Converse turn count', () => {
         const midLoop = await run(working);
         expect(getConversationMeta(midLoop).turnNumber).toBe(3);
         expect(JSON.stringify(midLoop)).not.toContain(PLACEHOLDER);
+        expect(JSON.stringify(midLoop).match(/_base64/g)).toHaveLength(3);
 
         const answered = await run([...working, { prompt: toolResult(), reply: answer }]);
         expect(JSON.stringify(answered)).toContain(PLACEHOLDER);
         expect(JSON.stringify(answered)).not.toContain('_base64');
+    });
+
+    it('keeps long tool output whole while the model is still calling tools', async () => {
+        const output = 'x'.repeat(400);
+        const textResult: Message = {
+            role: 'user',
+            content: [{ toolResult: { toolUseId: 'c1', content: [{ text: output }] } }],
+        };
+        const working = [
+            { prompt: { role: 'user' as const, content: [{ text: 'Read.' }] }, reply: toolCall },
+            { prompt: textResult, reply: toolCall },
+        ];
+        const strip = { stripTextMaxTokens: 10 };
+        expect(JSON.stringify(await run(working, strip))).toContain(output);
+
+        const answered = await run([...working, { prompt: textResult, reply: answer }], strip);
+        expect(JSON.stringify(answered)).not.toContain(output);
     });
 });
