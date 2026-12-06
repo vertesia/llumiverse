@@ -449,6 +449,31 @@ describe('append-only Claude tool changes', () => {
         });
     });
 
+    it('keeps a single marker when a stored inline definition carries its own', () => {
+        const declared = applyClaudeToolChanges(start(), [tool('a') as Tool], true);
+        const prompt = applyClaudeToolChanges(
+            { ...declared, messages: [...declared.messages, { role: 'user', content: 'more' }] },
+            [tool('a') as Tool, tool('b') as Tool],
+            true,
+        );
+        // A caller edits the stored definition to carry its own marker.
+        const change = prompt.messages.at(-1)?.content as unknown as {
+            tool: { definition: Record<string, unknown> };
+        }[];
+        change[0].tool.definition.cache_control = { type: 'ephemeral' };
+        const { payload } = getClaudePayload(
+            { model: MODEL, tools: [tool('a'), tool('b')], prompt_cache_key: 'agent-run' },
+            prompt,
+        );
+        const last = payload.messages.at(-1) as MessageParam;
+        expect(last.role).toBe('system');
+        const block = (
+            last.content as unknown as { cache_control?: unknown; tool: { definition: { cache_control?: unknown } } }[]
+        )[0];
+        expect(block.cache_control).toBeUndefined();
+        expect(block.tool.definition.cache_control).toEqual({ type: 'ephemeral' });
+    });
+
     it('never marks a system message that is not only a tool change', () => {
         const { payload } = getClaudePayload(
             { model: MODEL, prompt_cache_key: 'agent-run' },

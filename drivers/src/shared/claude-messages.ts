@@ -254,7 +254,13 @@ function addAgentCacheBreakpoints(
             if (skipSystem && messages[index].role === 'system') continue;
             const block = lastCacheableBlock(messages[index]);
             if (block) {
-                block.cache_control = cacheControl;
+                // A tool definition the caller stored with its own marker already ends the prefix here, and Claude
+                // rejects a second marker on the enclosing tool_addition.
+                if (
+                    !(block as { tool?: { definition?: { cache_control?: unknown } } }).tool?.definition?.cache_control
+                ) {
+                    block.cache_control = cacheControl;
+                }
                 return index;
             }
         }
