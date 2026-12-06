@@ -68,6 +68,7 @@ import {
     parseClaudeVersion,
     ReplayedToolNames,
     type StatelessExecutionOptions,
+    setConversationMeta,
     stripBinaryFromConversation,
     stripHeartbeatsFromConversation,
     type TextFallbackOptions,
@@ -230,6 +231,20 @@ function hasBedrockReasoningSignature(conversation: ConverseRequest): boolean {
     );
 }
 
+/**
+ * The messages of the request the model is still working on: from the last user message that is not a tool result,
+ * when the conversation ends in a tool call. Empty once the model has answered. Images stay in these messages, as in
+ * the Claude drivers, so a model in the middle of a tool loop keeps seeing what its tools returned.
+ */
+function bedrockActiveTurn(messages: Message[] | undefined): Set<unknown> {
+    const last = messages?.at(-1);
+    if (!messages || last?.role !== 'assistant' || !last.content?.some((block) => 'toolUse' in block)) return new Set();
+    const start = messages.findLastIndex(
+        (message) => message.role === 'user' && !message.content?.some((block) => 'toolResult' in block),
+    );
+    return new Set(start >= 0 ? messages.slice(start) : []);
+}
+
 function finalizeBedrockConversation(
     conversation: ConverseRequest,
     assistantMessage: Message,
@@ -245,7 +260,10 @@ function finalizeBedrockConversation(
         messages: [replayMessage],
         modelId: conversation.modelId,
     });
-    completed = incrementConversationTurn(completed) as ConverseRequest;
+    // Count from the turn the stored conversation reached: updateConversation builds a new request without its metadata.
+    completed = incrementConversationTurn(
+        setConversationMeta(completed, getConversationMeta(options.conversation)),
+    ) as ConverseRequest;
     const currentTurn = getConversationMeta(completed).turnNumber;
 
     // Bedrock signatures hash every prior message. Applying any caller cleanup to a signed
@@ -263,7 +281,11 @@ function finalizeBedrockConversation(
         textMaxTokens: options.stripTextMaxTokens,
         preserveSubtree: isBedrockReasoningBlock,
     };
-    let processed = stripBinaryFromConversation(completed, stripOptions);
+    const activeTurn = bedrockActiveTurn(completed.messages);
+    let processed = stripBinaryFromConversation(completed, {
+        ...stripOptions,
+        preserveSubtree: (value) => activeTurn.has(value) || isBedrockReasoningBlock(value),
+    });
     processed = truncateLargeTextInConversation(processed, stripOptions);
     processed = stripHeartbeatsFromConversation(processed, {
         keepForTurns: options.stripHeartbeatsAfterTurns ?? 1,
@@ -1503,8 +1525,10 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         };
         conversation = updateConversation(conversation, assistantMessage);
 
-        // Increment turn counter
-        conversation = incrementConversationTurn(conversation) as ConverseRequest;
+        // Increment turn counter, from the turn the stored conversation reached
+        conversation = incrementConversationTurn(
+            setConversationMeta(conversation, getConversationMeta(options.conversation)),
+        ) as ConverseRequest;
 
         // Apply stripping based on options
         const currentTurn = getConversationMeta(conversation).turnNumber;
@@ -1513,7 +1537,12 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             currentTurn,
             textMaxTokens: options.stripTextMaxTokens,
         };
-        let processedConversation = stripBinaryFromConversation(conversation, stripOptions);
+        // Images stay while the model works on the latest request (see bedrockActiveTurn).
+        const activeTurn = bedrockActiveTurn(conversation.messages);
+        let processedConversation = stripBinaryFromConversation(conversation, {
+            ...stripOptions,
+            preserveSubtree: (value) => activeTurn.has(value),
+        });
         processedConversation = truncateLargeTextInConversation(processedConversation, stripOptions);
         processedConversation = stripHeartbeatsFromConversation(processedConversation, {
             keepForTurns: options.stripHeartbeatsAfterTurns ?? 1,
