@@ -172,10 +172,62 @@ export function claudeHeartbeatKeepTurns(options: ExecutionOptions): number {
     return isClaudePromptCacheEnabled(options) ? Infinity : (options.stripHeartbeatsAfterTurns ?? 1);
 }
 
-/** The last block of a message that can carry cache_control: thinking and empty text blocks cannot. */
-function lastCacheableBlock(message: MessageParam): { cache_control?: unknown } | undefined {
-    // Breakpoints go on conversation turns, not on tool-change system messages.
-    if (message.role === 'system' || !Array.isArray(message.content)) return undefined;
+/**
+ * A system message that only changes tools. Its `tool_addition` / `tool_removal` blocks accept cache_control; other
+ * system messages, such as a turn-scoped one (`clear_at`), may not.
+ */
+function isToolChangeMessage(message: MessageParam): boolean {
+    return (
+        message.role === 'system' &&
+        Array.isArray(message.content) &&
+        message.content.length > 0 &&
+        message.content.every(isClaudeToolChangeBlock) &&
+        (message as { clear_at?: unknown }).clear_at == null
+    );
+}
+
+/**
+ * Whether content blocks carry a marker where Claude reads one: on a block, on a block nested in its `content` (a
+ * tool_result's blocks), or on an inline tool definition. Schemas and tool inputs are not searched: a field named
+ * `cache_control` there is data.
+ */
+function blocksHaveCacheControl(blocks: unknown): boolean {
+    if (!Array.isArray(blocks)) return false;
+    return blocks.some((block) => {
+        if (block === null || typeof block !== 'object') return false;
+        const { cache_control, content, tool } = block as {
+            cache_control?: unknown;
+            content?: unknown;
+            tool?: { definition?: { cache_control?: unknown } };
+        };
+        return cache_control != null || tool?.definition?.cache_control != null || blocksHaveCacheControl(content);
+    });
+}
+
+/** Whether a tool-change message defines a tool by value with `defer_loading`, which cannot sit under a marker. */
+function hasDeferredInlineDefinition(message: MessageParam): boolean {
+    return (
+        message.role === 'system' &&
+        Array.isArray(message.content) &&
+        message.content.some(
+            (block) =>
+                (block as { tool?: { definition?: { defer_loading?: unknown } } }).tool?.definition?.defer_loading ===
+                true,
+        )
+    );
+}
+
+/**
+ * The last block of a message that can carry cache_control: thinking and empty text blocks cannot. A tool-change
+ * system message qualifies only with `markToolChanges`.
+ */
+function lastCacheableBlock(message: MessageParam, markToolChanges = false): { cache_control?: unknown } | undefined {
+    if (
+        !Array.isArray(message.content) ||
+        (message.role === 'system' && !(markToolChanges && isToolChangeMessage(message)))
+    ) {
+        return undefined;
+    }
     const block = message.content.findLast(
         (block) =>
             block.type !== 'thinking' && block.type !== 'redacted_thinking' && !(block.type === 'text' && !block.text),
@@ -195,7 +247,14 @@ function isPlainUserTurn(message: MessageParam): boolean {
  * iteration. Breakpoints:
  * - the static prefix: the last system block, or the last tool loaded up front when there is no system prompt;
  * - the tail: the last block of the conversation. It moves every request; the provider's lookback (about 20
- *   blocks, a run of tool_use or tool_result blocks counting as one) finds the previous request's entry;
+ *   blocks, a run of tool_use or tool_result blocks counting as one) finds the previous request's entry. When a
+ *   request ends with a tool-change system message (a skill unlocking tools), the tail is its last block: the
+ *   provider renders a deferred tool's definition where its `tool_addition` block sits, so a marker on the turn
+ *   before it would leave every unlocked definition unwritten, and the next request would write them again. The
+ *   turn before the change is marked too: a change of many tools can put the tail more than 20 blocks past the
+ *   previous request's entry. For models with user-turn markers, it takes the place of the second one;
+ * - other system messages, such as turn-scoped ones, are never marked, and neither are tool changes in a conversation
+ *   that holds markers or deferred inline definitions the caller stored;
  * - with `markUserTurns`, for models whose earlier-turn thinking is pruned (see pruneClaudeThinking), the two latest
  *   plain user turns before the tail. Pruning rewrites history at turn boundaries: an answer drops the finished tool
  *   loop's thinking, and the first response to the next user turn drops that answer's. Everything up to the user
@@ -223,23 +282,43 @@ function addAgentCacheBreakpoints(
     cacheControl: ClaudeCacheControl,
     markUserTurns: boolean,
 ): void {
+    // Markers the caller left in the stored tools or messages (top-level ones are stripped before this) count
+    // toward the four-breakpoint limit and may carry another TTL, and a deferred inline definition cannot sit under a
+    // marker. Such a conversation keeps its markers off tool-change messages, as before they were marked. Called
+    // before any marker of this request is placed.
+    const markToolChanges =
+        !blocksHaveCacheControl(tools) &&
+        !messages.some((message) => blocksHaveCacheControl(message.content)) &&
+        !messages.some(hasDeferredInlineDefinition);
+
     // Deferred tools cannot carry cache_control.
     const prefixBlock: { cache_control?: unknown } | undefined =
         system?.at(-1) ?? tools?.findLast((tool) => !(tool as { defer_loading?: boolean }).defer_loading);
     if (prefixBlock) prefixBlock.cache_control = cacheControl;
 
-    let tailIndex = -1;
-    for (let index = messages.length - 1; index >= 0 && tailIndex < 0; index--) {
-        const block = lastCacheableBlock(messages[index]);
-        if (block) {
-            block.cache_control = cacheControl;
-            tailIndex = index;
+    const markLast = (from: number, skipSystem: boolean): number => {
+        for (let index = from; index >= 0; index--) {
+            if (skipSystem && messages[index].role === 'system') continue;
+            const block = lastCacheableBlock(messages[index], markToolChanges);
+            if (block) {
+                block.cache_control = cacheControl;
+                return index;
+            }
         }
+        return -1;
+    };
+    const tailIndex = markLast(messages.length - 1, false);
+    // Four breakpoints at most: the prefix, the tail, and two more.
+    let markersLeft = 2;
+    if (tailIndex >= 0 && isToolChangeMessage(messages[tailIndex])) {
+        const beforeChange = markLast(tailIndex - 1, true);
+        // A plain user turn marked here is counted below as a user-turn marker.
+        if (beforeChange >= 0 && !isPlainUserTurn(messages[beforeChange])) markersLeft--;
     }
 
     if (!markUserTurns) return;
     let userTurnMarkers = 0;
-    for (let index = tailIndex - 1; index >= 0 && userTurnMarkers < 2; index--) {
+    for (let index = tailIndex - 1; index >= 0 && userTurnMarkers < markersLeft; index--) {
         const block = isPlainUserTurn(messages[index]) ? lastCacheableBlock(messages[index]) : undefined;
         if (block) {
             block.cache_control = cacheControl;
