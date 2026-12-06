@@ -75,6 +75,15 @@ import { OpenAICompatibleDriverBase } from './openai_compatible.js';
 import { formatOpenAILikeMultimodalPrompt, getImageMasks, omitUnreadableToolOutputParts } from './openai_format.js';
 import { openAIResponsesContextManagement, trimOpenAIConversationToCompaction } from './responses-compaction.js';
 import { formatOpenAISchema } from './schema.js';
+import {
+    applyOpenAIToolChanges,
+    getOpenAIToolState,
+    isOpenAIAdditionalToolsItem,
+    type OpenAIConversationMeta,
+    type OpenAIToolChanges,
+    openAIToolChoiceForAllowed,
+    supportsOpenAIToolChanges,
+} from './tool-changes.js';
 import { mapOpenAIImageStreamUsage, mapOpenAIImageUsage, mapOpenAIResponsesUsage } from './usage.js';
 
 // Response API types
@@ -460,10 +469,12 @@ export class OpenAIResponsesProtocol {
 
         const toolDefs = getToolDefinitions(options.tools);
         const useTools = Boolean(toolDefs?.length && supportsToolUse(options.model, driver.provider, true));
+        const tracked = trackOpenAIToolChanges(driver, options, conversation, useTools ? toolDefs : undefined);
+        conversation = tracked.conversation;
 
         // When no tools are provided but conversation contains function_call/function_call_output
         // items (e.g. checkpoint summary calls), convert them to text to avoid API errors
-        if (!useTools) {
+        if (!useTools && !tracked.changes) {
             conversation = convertOpenAIFunctionItemsToText(conversation);
         }
 
@@ -532,12 +543,14 @@ export class OpenAIResponsesProtocol {
                 // Preserve supplied compatible options even when the Responses SDK does not declare them.
                 ...(model_options?.seed !== undefined && { seed: model_options.seed }),
                 service_tier: asOpenAIResponseServiceTier(model_options?.service_tier),
-                tools: responseTools(prompt, model_options?.image_generation, useTools ? (toolDefs ?? []) : []),
+                tools: responseTools(
+                    prompt,
+                    model_options?.image_generation,
+                    requestFunctionTools(tracked, useTools, toolDefs),
+                ),
                 tool_choice: model_options?.image_generation?.force
                     ? { type: 'image_generation' }
-                    : useTools
-                      ? toolChoice
-                      : undefined,
+                    : requestToolChoice(tracked, useTools, toolChoice),
                 parallel_tool_calls: useTools ? model_options?.parallel_tool_calls : undefined,
                 text: buildResponseTextConfig(
                     parsedSchema,
@@ -576,7 +589,8 @@ export class OpenAIResponsesProtocol {
         return mapResponseStream(
             stream,
             includeThoughts,
-            (response) => finalizeOpenAIResponsesConversation(conversation, response.output, options),
+            (response) =>
+                finalizeOpenAIResponsesConversation(conversation, response.output, options, false, tracked.meta),
             model_options?.image_generation?.output_format,
             { logger: driver.logger, provider: driver.provider, model: options.model },
         );
@@ -619,10 +633,12 @@ export class OpenAIResponsesProtocol {
         let conversation = fixOrphanedToolResults(
             fixOrphanedToolUse(mergeResponsesPrompt(options.conversation, prompt, driver.logger)),
         );
+        const tracked = trackOpenAIToolChanges(driver, options, conversation, useTools ? toolDefs : undefined);
+        conversation = tracked.conversation;
 
         // When no tools are provided but conversation contains function_call/function_call_output
         // items (e.g. checkpoint summary calls), convert them to text to avoid API errors
-        if (!useTools) {
+        if (!useTools && !tracked.changes) {
             conversation = convertOpenAIFunctionItemsToText(conversation);
         }
 
@@ -684,12 +700,14 @@ export class OpenAIResponsesProtocol {
                 // Preserve supplied compatible options even when the Responses SDK does not declare them.
                 ...(model_options?.seed !== undefined && { seed: model_options.seed }),
                 service_tier: asOpenAIResponseServiceTier(model_options?.service_tier),
-                tools: responseTools(prompt, model_options?.image_generation, useTools ? (toolDefs ?? []) : []),
+                tools: responseTools(
+                    prompt,
+                    model_options?.image_generation,
+                    requestFunctionTools(tracked, useTools, toolDefs),
+                ),
                 tool_choice: model_options?.image_generation?.force
                     ? { type: 'image_generation' }
-                    : useTools
-                      ? toolChoice
-                      : undefined,
+                    : requestToolChoice(tracked, useTools, toolChoice),
                 parallel_tool_calls: useTools ? model_options?.parallel_tool_calls : undefined,
                 text: buildResponseTextConfig(
                     parsedSchema,
@@ -731,8 +749,11 @@ export class OpenAIResponsesProtocol {
         }
 
         completion.conversation = res.output.length
-            ? finalizeOpenAIResponsesConversation(conversation, res.output, options)
-            : updateConversation(conversation, createAssistantMessageFromCompletion(completion));
+            ? finalizeOpenAIResponsesConversation(conversation, res.output, options, false, tracked.meta)
+            : withOpenAIConversationMeta(
+                  updateConversation(conversation, createAssistantMessageFromCompletion(completion)),
+                  tracked.meta,
+              );
 
         return completion;
     }
@@ -766,7 +787,13 @@ export class OpenAIResponsesProtocol {
         logModelOptionException(driver.logger, options.model, options, ['compaction'], 'openai_on_demand_compaction');
         const request: OpenAI.Responses.ResponseCompactParams = {
             model: driver.getResponsesRequestModel(options.model),
-            input: replayableResponsesInput(conversation, options, driver),
+            // The compact endpoint takes no `tools`: the tools an `additional_tools` item added are declared again by
+            // the next request, which starts from the compacted conversation (see trackOpenAIToolChanges).
+            input: replayableResponsesInput(
+                conversation.filter((item) => !isOpenAIAdditionalToolsItem(item)),
+                options,
+                driver,
+            ),
             prompt_cache_key: model_options?.prompt_cache_key ?? options.prompt_cache_key,
         };
         const requestOptions = this.getRequestOptions(driver, options, signal);
@@ -778,7 +805,13 @@ export class OpenAIResponsesProtocol {
             result: [],
             token_usage: mapOpenAIResponsesUsage(res.usage),
             finish_reason: 'compaction',
-            conversation: finalizeOpenAIResponsesConversation([], res.output, options, true),
+            conversation: finalizeOpenAIResponsesConversation(
+                [],
+                res.output,
+                options,
+                true,
+                withoutOpenAIToolState(getConversationMeta(options.conversation)),
+            ),
             ...(options.include_original_response ? { original_response: res } : {}),
         };
     }
@@ -1260,8 +1293,10 @@ export function buildOpenAIResponsesStreamingConversation(
         conversation = updateConversation(conversation, functionCalls);
     }
 
-    // Increment turn counter
-    conversation = incrementConversationTurn(conversation) as ResponseInputItem[];
+    // Increment turn counter, from the turn the stored conversation reached
+    conversation = incrementConversationTurn(
+        withOpenAIConversationMeta(conversation, getConversationMeta(options.conversation)),
+    ) as ResponseInputItem[];
 
     // Apply stripping based on options
     const currentTurn = getConversationMeta(conversation).turnNumber;
@@ -1820,7 +1855,7 @@ export function convertOpenAIFunctionItemsToText(items: ResponseInputItem[]): Re
     });
 }
 
-function getToolDefinitions(tools: ToolDefinition[] | undefined | null): OpenAI.Responses.Tool[] | undefined {
+function getToolDefinitions(tools: ToolDefinition[] | undefined | null): OpenAI.Responses.FunctionTool[] | undefined {
     return tools ? tools.map(getToolDefinition) : undefined;
 }
 function getToolDefinition(toolDef: ToolDefinition): OpenAI.Responses.FunctionTool {
@@ -1863,6 +1898,69 @@ function mergeResponsesPrompt(conversation: unknown, items: ResponseInputItem[],
     return mergeResultSchemaInstructions(history, items ?? [], responsesResultSchemaInstructionText, logger);
 }
 
+/** A conversation with the metadata (turn number, tool state) it carries between turns. */
+function withOpenAIConversationMeta(
+    conversation: ResponseInputItem[],
+    meta: OpenAIConversationMeta,
+): ResponseInputItem[] {
+    return setConversationMeta(conversation, meta) as ResponseInputItem[];
+}
+
+function withoutOpenAIToolState(meta: OpenAIConversationMeta): OpenAIConversationMeta {
+    const { openai_tools: _tools, ...rest } = meta;
+    return rest;
+}
+
+interface TrackedOpenAIToolChanges {
+    conversation: ResponseInputItem[];
+    /** The tools to send and the state to store, when the conversation tracks tool changes. */
+    changes?: OpenAIToolChanges;
+    /** The metadata to store with the conversation after this request. */
+    meta: OpenAIConversationMeta;
+}
+
+/**
+ * Keep `tools` as the conversation first declared them on a model that takes tool changes (see tool-changes.ts).
+ * Elsewhere the tools are sent as requested, and the `additional_tools` items and tool state an earlier model stored
+ * are dropped, since the request declares every tool it offers.
+ */
+function trackOpenAIToolChanges(
+    driver: Pick<OpenAIResponsesContext, 'provider' | 'getPromptCacheSourceModel'>,
+    options: ExecutionOptions,
+    conversation: ResponseInputItem[],
+    requested: OpenAI.Responses.FunctionTool[] | undefined,
+): TrackedOpenAIToolChanges {
+    const meta: OpenAIConversationMeta = getConversationMeta(options.conversation);
+    if (supportsOpenAIToolChanges(driver.getPromptCacheSourceModel(options.model), driver.provider)) {
+        const changes = applyOpenAIToolChanges(conversation, getOpenAIToolState(options.conversation), requested);
+        if (changes) return { conversation: changes.input, changes, meta: { ...meta, openai_tools: changes.state } };
+    }
+    return {
+        conversation: conversation.some(isOpenAIAdditionalToolsItem)
+            ? conversation.filter((item) => !isOpenAIAdditionalToolsItem(item))
+            : conversation,
+        meta: withoutOpenAIToolState(meta),
+    };
+}
+
+function requestFunctionTools(
+    tracked: TrackedOpenAIToolChanges,
+    useTools: boolean,
+    toolDefs: OpenAI.Responses.FunctionTool[] | undefined,
+): OpenAI.Responses.Tool[] {
+    if (tracked.changes) return tracked.changes.tools;
+    return useTools ? (toolDefs ?? []) : [];
+}
+
+function requestToolChoice(
+    tracked: TrackedOpenAIToolChanges,
+    useTools: boolean,
+    toolChoice: OpenAI.Responses.ResponseCreateParams['tool_choice'],
+): OpenAI.Responses.ResponseCreateParams['tool_choice'] {
+    if (tracked.changes) return openAIToolChoiceForAllowed(useTools ? toolChoice : undefined, tracked.changes.allowed);
+    return useTools ? toolChoice : undefined;
+}
+
 function updateConversation(conversation: unknown, items: ResponseInputItem[]): ResponseInputItem[] {
     if (!items) {
         // Unwrap array if wrapped, otherwise treat as array
@@ -1883,17 +1981,26 @@ function finalizeOpenAIResponsesConversation(
     output: OpenAI.Responses.ResponseOutputItem[],
     options: ExecutionOptions,
     compacted = false,
+    meta: OpenAIConversationMeta = getConversationMeta(options.conversation),
 ): ResponseInputItem[] {
     // The output of an on-demand compaction replaces the conversation as is: its user messages come before the
     // compaction item and must be kept.
-    let completed = compacted
-        ? (output as ResponseInputItem[])
-        : trimOpenAIConversationToCompaction(updateConversation(conversation, output as ResponseInputItem[]));
+    const updated = updateConversation(conversation, output as ResponseInputItem[]);
+    const trimmed = compacted ? (output as ResponseInputItem[]) : trimOpenAIConversationToCompaction(updated);
+    // A new compaction item supersedes the `additional_tools` items before it, so the next request declares its tools
+    // again (the compaction already restarts the cache).
+    let completed = withOpenAIConversationMeta(
+        trimmed.length === updated.length || compacted
+            ? trimmed
+            : trimmed.filter((i) => !isOpenAIAdditionalToolsItem(i)),
+        trimmed.length === updated.length && !compacted ? meta : withoutOpenAIToolState(meta),
+    );
     completed = incrementConversationTurn(completed) as ResponseInputItem[];
     const currentTurn = getConversationMeta(completed).turnNumber;
     const preserveSubtree = (value: unknown): boolean => {
         if (!value || typeof value !== 'object') return false;
-        if ('type' in value && value.type === 'image_generation_call') return true;
+        if ('type' in value && (value.type === 'image_generation_call' || value.type === 'additional_tools'))
+            return true;
         const encryptedContent = (value as { encrypted_content?: unknown }).encrypted_content;
         return typeof encryptedContent === 'string' && encryptedContent.length > 0;
     };
