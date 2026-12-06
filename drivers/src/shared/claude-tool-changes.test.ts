@@ -453,6 +453,7 @@ describe('append-only Claude tool changes', () => {
         ['an inline definition carries a marker', 'definition', { cache_control: { type: 'ephemeral' } }],
         ['an inline definition is deferred', 'definition', { defer_loading: true }],
         ['a declared tool carries a marker', 'declared', { cache_control: { type: 'ephemeral' } }],
+        ['earlier content carries a nested marker', 'content', { cache_control: { type: 'ephemeral' } }],
     ] as const)('keeps markers off tool changes when %s in the stored conversation', (_case, where, fields) => {
         const declared = applyClaudeToolChanges(start(), [tool('a') as Tool, tool('c') as Tool], true);
         const prompt = applyClaudeToolChanges(
@@ -466,9 +467,21 @@ describe('append-only Claude tool changes', () => {
                 tool: { definition: Record<string, unknown> };
             }[];
             Object.assign(change[0].tool.definition, fields);
-        } else {
+        } else if (where === 'declared') {
             const state = getClaudeToolState(prompt);
             Object.assign(state?.declared[0].definition ?? {}, fields);
+        } else {
+            prompt.messages.unshift(
+                { role: 'user', content: [{ type: 'text', text: 'start' }] },
+                { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'a', input: {} }] },
+                {
+                    role: 'user',
+                    content: [
+                        { type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'r', ...fields }] },
+                    ],
+                },
+                { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+            );
         }
         const { payload } = getClaudePayload(
             { model: MODEL, tools: [tool('a'), tool('c'), tool('b')], prompt_cache_key: 'agent-run' },

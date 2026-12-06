@@ -186,20 +186,26 @@ function isToolChangeMessage(message: MessageParam): boolean {
     );
 }
 
-type RequestFields = { cache_control?: unknown; defer_loading?: unknown };
+/** Whether a value holds `cache_control` at any depth: a marker the caller left in stored tools or content. */
+function containsCacheControl(value: unknown): boolean {
+    if (Array.isArray(value)) return value.some(containsCacheControl);
+    if (value === null || typeof value !== 'object') return false;
+    for (const [key, entry] of Object.entries(value)) {
+        if (key === 'cache_control' ? entry != null : containsCacheControl(entry)) return true;
+    }
+    return false;
+}
 
-/**
- * Whether a stored inline tool definition carries a request-only field: the caller's own cache_control, or
- * defer_loading. The driver stores definitions without either.
- */
-function hasStoredRequestFields(message: MessageParam): boolean {
+/** Whether a tool-change message defines a tool by value with `defer_loading`, which cannot sit under a marker. */
+function hasDeferredInlineDefinition(message: MessageParam): boolean {
     return (
         message.role === 'system' &&
         Array.isArray(message.content) &&
-        message.content.some((block) => {
-            const definition = (block as { tool?: { definition?: RequestFields } }).tool?.definition;
-            return definition?.cache_control != null || definition?.defer_loading != null;
-        })
+        message.content.some(
+            (block) =>
+                (block as { tool?: { definition?: { defer_loading?: unknown } } }).tool?.definition?.defer_loading !=
+                null,
+        )
     );
 }
 
@@ -268,11 +274,12 @@ function addAgentCacheBreakpoints(
     cacheControl: ClaudeCacheControl,
     markUserTurns: boolean,
 ): void {
-    // Markers the caller stored (on declared tools or inline definitions) count toward the four-breakpoint limit and
-    // may carry another TTL, and a deferred inline definition cannot sit under a marker. Such a conversation keeps its
-    // markers off tool-change messages, as before they were marked.
+    // Markers the caller left anywhere in the stored tools or messages (top-level ones are stripped before this) count
+    // toward the four-breakpoint limit and may carry another TTL, and a deferred inline definition cannot sit under a
+    // marker. Such a conversation keeps its markers off tool-change messages, as before they were marked. Called
+    // before any marker of this request is placed.
     const markToolChanges =
-        !tools?.some((tool) => (tool as RequestFields).cache_control != null) && !messages.some(hasStoredRequestFields);
+        !containsCacheControl(tools) && !containsCacheControl(messages) && !messages.some(hasDeferredInlineDefinition);
 
     // Deferred tools cannot carry cache_control.
     const prefixBlock: { cache_control?: unknown } | undefined =
