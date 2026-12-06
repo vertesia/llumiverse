@@ -498,6 +498,27 @@ describe('append-only Claude tool changes', () => {
         });
     });
 
+    it('marks the tool change when a stored inline definition sets defer_loading: false', () => {
+        const declared = applyClaudeToolChanges(start(), [tool('a') as Tool], true);
+        const prompt = applyClaudeToolChanges(
+            { ...declared, messages: [...declared.messages, { role: 'user', content: 'more' }] },
+            [tool('a') as Tool, tool('b') as Tool],
+            true,
+        );
+        const change = prompt.messages.at(-1)?.content as unknown as {
+            tool: { definition: Record<string, unknown> };
+        }[];
+        change[0].tool.definition.defer_loading = false;
+        const { payload } = getClaudePayload(
+            { model: MODEL, tools: [tool('a'), tool('b')], prompt_cache_key: 'agent-run' },
+            prompt,
+        );
+        const last = payload.messages.at(-1) as MessageParam;
+        expect((last.content as unknown as { cache_control?: unknown }[]).at(-1)?.cache_control).toEqual({
+            type: 'ephemeral',
+        });
+    });
+
     it('marks the tool change when a schema property or tool input is named cache_control', () => {
         const schemaTool = {
             name: 'a',

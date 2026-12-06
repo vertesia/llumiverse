@@ -211,8 +211,8 @@ function hasDeferredInlineDefinition(message: MessageParam): boolean {
         Array.isArray(message.content) &&
         message.content.some(
             (block) =>
-                (block as { tool?: { definition?: { defer_loading?: unknown } } }).tool?.definition?.defer_loading !=
-                null,
+                (block as { tool?: { definition?: { defer_loading?: unknown } } }).tool?.definition?.defer_loading ===
+                true,
         )
     );
 }
