@@ -68,6 +68,7 @@ import {
     parseClaudeVersion,
     ReplayedToolNames,
     type StatelessExecutionOptions,
+    setConversationMeta,
     stripBinaryFromConversation,
     stripHeartbeatsFromConversation,
     type TextFallbackOptions,
@@ -230,6 +231,29 @@ function hasBedrockReasoningSignature(conversation: ConverseRequest): boolean {
     );
 }
 
+/**
+ * A `preserveSubtree` predicate that keeps the messages of the request the model is still working on, and anything
+ * `also` matches. Those messages run from the last user message that is not a tool result, when the conversation ends
+ * in a tool call; none once the model has answered. As in the Claude drivers, a model in the middle of a tool loop
+ * keeps seeing what its tools returned. The predicate matches the conversation's own message objects, so build it
+ * again after a pass that copies them.
+ */
+function preserveBedrockActiveTurn(
+    conversation: unknown,
+    also: (value: unknown) => boolean = () => false,
+): (value: unknown) => boolean {
+    const messages = (conversation as ConverseRequest).messages ?? [];
+    const last = messages.at(-1);
+    const looping = last?.role === 'assistant' && last.content?.some((block) => 'toolUse' in block);
+    const start = looping
+        ? messages.findLastIndex(
+              (message) => message.role === 'user' && !message.content?.some((block) => 'toolResult' in block),
+          )
+        : -1;
+    const active = new Set<unknown>(start >= 0 ? messages.slice(start) : []);
+    return (value) => active.has(value) || also(value);
+}
+
 function finalizeBedrockConversation(
     conversation: ConverseRequest,
     assistantMessage: Message,
@@ -245,7 +269,10 @@ function finalizeBedrockConversation(
         messages: [replayMessage],
         modelId: conversation.modelId,
     });
-    completed = incrementConversationTurn(completed) as ConverseRequest;
+    // Count from the turn the stored conversation reached: updateConversation drops the metadata.
+    completed = incrementConversationTurn(
+        setConversationMeta(completed, getConversationMeta(options.conversation)),
+    ) as ConverseRequest;
     const currentTurn = getConversationMeta(completed).turnNumber;
 
     // Bedrock signatures hash every prior message. Applying any caller cleanup to a signed
@@ -261,13 +288,16 @@ function finalizeBedrockConversation(
         keepForTurns: options.stripImagesAfterTurns ?? Infinity,
         currentTurn,
         textMaxTokens: options.stripTextMaxTokens,
-        preserveSubtree: isBedrockReasoningBlock,
+        preserveSubtree: preserveBedrockActiveTurn(completed, isBedrockReasoningBlock),
     };
     let processed = stripBinaryFromConversation(completed, stripOptions);
-    processed = truncateLargeTextInConversation(processed, stripOptions);
+    // Serialization copies every message; the passes below return the ones they keep as they are.
+    const preserveSubtree = preserveBedrockActiveTurn(processed, isBedrockReasoningBlock);
+    processed = truncateLargeTextInConversation(processed, { ...stripOptions, preserveSubtree });
     processed = stripHeartbeatsFromConversation(processed, {
         keepForTurns: options.stripHeartbeatsAfterTurns ?? 1,
         currentTurn,
+        preserveSubtree,
     });
     return processed as ConverseRequest;
 }
@@ -1503,8 +1533,10 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         };
         conversation = updateConversation(conversation, assistantMessage);
 
-        // Increment turn counter
-        conversation = incrementConversationTurn(conversation) as ConverseRequest;
+        // Increment turn counter, from the turn the stored conversation reached
+        conversation = incrementConversationTurn(
+            setConversationMeta(conversation, getConversationMeta(options.conversation)),
+        ) as ConverseRequest;
 
         // Apply stripping based on options
         const currentTurn = getConversationMeta(conversation).turnNumber;
@@ -1512,12 +1544,19 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             keepForTurns: options.stripImagesAfterTurns ?? Infinity,
             currentTurn,
             textMaxTokens: options.stripTextMaxTokens,
+            // The latest request keeps its images, text and heartbeats while the model works on it.
+            preserveSubtree: preserveBedrockActiveTurn(conversation),
         };
         let processedConversation = stripBinaryFromConversation(conversation, stripOptions);
-        processedConversation = truncateLargeTextInConversation(processedConversation, stripOptions);
+        const preserveSubtree = preserveBedrockActiveTurn(processedConversation);
+        processedConversation = truncateLargeTextInConversation(processedConversation, {
+            ...stripOptions,
+            preserveSubtree,
+        });
         processedConversation = stripHeartbeatsFromConversation(processedConversation, {
             keepForTurns: options.stripHeartbeatsAfterTurns ?? 1,
             currentTurn,
+            preserveSubtree,
         });
 
         return processedConversation as ConverseRequest;
