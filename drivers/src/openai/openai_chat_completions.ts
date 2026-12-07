@@ -32,6 +32,7 @@ import {
     Providers,
     ReplayedToolNames,
     readStreamAsBase64,
+    setConversationMeta,
     stripBase64ImagesFromConversation,
     stripHeartbeatsFromConversation,
     type TextFallbackOptions,
@@ -1035,11 +1036,28 @@ export function buildOpenAIChatCompletionsStreamingConversation(
     return finalizeOpenAIChatCompletionsConversation(conversation, options);
 }
 
+/**
+ * The messages of the request the model is still working on: from the last user message that is not the images of a
+ * tool result, when the conversation ends in a tool call. Empty once the model has answered. Images stay in these
+ * messages, as in the Claude drivers.
+ */
+function openAIChatActiveTurn(messages: OpenAIChatCompletionsPrompt['messages']): Set<unknown> {
+    const last = messages.at(-1);
+    if (last?.role !== 'assistant' || !last.tool_calls?.length) return new Set();
+    const start = messages.findLastIndex(
+        (message, index) => message.role === 'user' && messages[index - 1]?.role !== 'tool',
+    );
+    return new Set(start >= 0 ? messages.slice(start) : []);
+}
+
 function finalizeOpenAIChatCompletionsConversation(
     conversation: OpenAIChatCompletionsPrompt,
     options: ExecutionOptions,
 ): OpenAIChatCompletionsPrompt {
-    conversation = incrementConversationTurn(conversation) as OpenAIChatCompletionsPrompt;
+    // Count from the turn the stored conversation reached: the conversation is rebuilt without its metadata.
+    conversation = incrementConversationTurn(
+        setConversationMeta(conversation, getConversationMeta(options.conversation)),
+    ) as OpenAIChatCompletionsPrompt;
     const reasoningPolicy = getOpenAIChatReasoningReplayPolicy(options.model);
     if (reasoningPolicy === 'omit') {
         conversation = { ...conversation, messages: conversation.messages.map(withoutOpenAIChatReasoning) };
@@ -1069,10 +1087,11 @@ function finalizeOpenAIChatCompletionsConversation(
         currentTurn,
         textMaxTokens: options.stripTextMaxTokens,
     };
-    let processedConversation = stripBase64ImagesFromConversation(
-        conversation,
-        stripOptions,
-    ) as OpenAIChatCompletionsPrompt;
+    const activeTurn = openAIChatActiveTurn(conversation.messages);
+    let processedConversation = stripBase64ImagesFromConversation(conversation, {
+        ...stripOptions,
+        preserveSubtree: (value) => activeTurn.has(value),
+    }) as OpenAIChatCompletionsPrompt;
     processedConversation = truncateLargeTextInConversation(
         processedConversation,
         stripOptions,

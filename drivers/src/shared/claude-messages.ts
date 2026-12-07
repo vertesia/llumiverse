@@ -1678,7 +1678,7 @@ export function pruneClaudeThinking(conversation: ClaudePrompt): ClaudePrompt {
     return { ...conversation, messages };
 }
 
-function findClaudeActiveTurnStart(conversation: ClaudePrompt): number {
+export function findClaudeActiveTurnStart(conversation: ClaudePrompt): number {
     let activeAssistantIndex = -1;
     for (let index = conversation.messages.length - 1; index >= 0; index--) {
         const message = conversation.messages[index];

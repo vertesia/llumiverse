@@ -14,7 +14,13 @@
  */
 
 import { FinishReason } from '@google/genai';
-import { type DataSource, type ExecutionOptions, PromptRole, type PromptSegment } from '@llumiverse/core';
+import {
+    type DataSource,
+    type ExecutionOptions,
+    getConversationMeta,
+    PromptRole,
+    type PromptSegment,
+} from '@llumiverse/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { GenerateContentPrompt, VertexAIDriver } from '../index.js';
 import {
@@ -665,5 +671,91 @@ describe('Nano Banana image requests', () => {
         if (streaming) await model.requestTextCompletionStream(driver, prompt, options);
         else await model.requestTextCompletion(driver, prompt, options);
         expect(getClient).toHaveBeenCalledWith('global', undefined, undefined);
+    });
+});
+
+describe('GeminiModelDefinition - turn count', () => {
+    it.each([false, true])('counts turns from the stored conversation (streaming: %s)', async (streaming) => {
+        const modelDef = new GeminiModelDefinition('gemini-3-flash');
+        const driver = makeDriver({
+            generateContent: async () => structuredClone(mockNonStreamingResponse),
+            generateContentStream: async () =>
+                (async function* () {
+                    yield structuredClone(mockStreamingChunk);
+                })(),
+        });
+        const image = { inlineData: { data: 'a'.repeat(1001), mimeType: 'image/png' } };
+        let conversation: unknown;
+        for (const turn of [1, 2, 3]) {
+            const prompt = { contents: [{ role: 'user', parts: [{ text: `turn ${turn}` }, image] }] };
+            const options = {
+                model: 'publishers/google/models/gemini-3-flash',
+                conversation,
+                stripImagesAfterTurns: 3,
+            };
+            if (streaming) {
+                const stream = await modelDef.requestTextCompletionStream(driver, prompt, options);
+                for await (const _chunk of stream) {
+                    // Consume the stream.
+                }
+                conversation = await (stream as { finalizeConversation: () => unknown }).finalizeConversation();
+            } else {
+                conversation = (await modelDef.requestTextCompletion(driver, prompt, options)).conversation;
+            }
+            expect(getConversationMeta(conversation).turnNumber).toBe(turn);
+            // Images are kept for the turns before stripImagesAfterTurns, then removed.
+            expect(JSON.stringify(conversation).includes('[Image removed from conversation history]')).toBe(turn >= 3);
+        }
+    });
+
+    it('keeps images while the model is still calling tools', async () => {
+        const modelDef = new GeminiModelDefinition('gemini-3-flash');
+        const callResponse = (answer: boolean) => ({
+            usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
+            candidates: [
+                {
+                    finishReason: FinishReason.STOP,
+                    content: {
+                        role: 'model',
+                        parts: [answer ? { text: 'Done.' } : { functionCall: { id: 'c1', name: 'look', args: {} } }],
+                    },
+                    safetyRatings: [],
+                },
+            ],
+        });
+        let answer = false;
+        const driver = makeDriver({ generateContent: async () => callResponse(answer) });
+        const image = { inlineData: { data: 'a'.repeat(1001), mimeType: 'image/png' } };
+        const options = (conversation: unknown) => ({
+            model: 'publishers/google/models/gemini-3-flash',
+            conversation,
+            stripImagesAfterTurns: 2,
+            tools: [{ name: 'look', input_schema: { type: 'object' as const } }],
+        });
+        let conversation: unknown = (
+            await modelDef.requestTextCompletion(
+                driver,
+                { contents: [{ role: 'user', parts: [{ text: 'Look.' }, image] }] },
+                options(undefined),
+            )
+        ).conversation;
+        // A new prompt each call: the driver adds the stored history to the prompt it is given.
+        const toolResult = () => ({
+            contents: [
+                {
+                    role: 'user',
+                    parts: [{ functionResponse: { id: 'c1', name: 'look', response: {}, parts: [image] } }],
+                },
+            ],
+        });
+        for (const _turn of [2, 3]) {
+            conversation = (await modelDef.requestTextCompletion(driver, toolResult(), options(conversation)))
+                .conversation;
+        }
+        expect(JSON.stringify(conversation)).not.toContain('[Image removed from conversation history]');
+
+        answer = true;
+        conversation = (await modelDef.requestTextCompletion(driver, toolResult(), options(conversation))).conversation;
+        expect(JSON.stringify(conversation)).not.toContain('a'.repeat(1001));
     });
 });
