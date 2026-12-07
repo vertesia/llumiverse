@@ -19,7 +19,14 @@ import 'dotenv/config';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { AnthropicDriver, BedrockDriver, OpenAIDriver, VertexAIDriver, xAIDriver } from '../src/index.js';
+import {
+    AnthropicDriver,
+    BedrockDriver,
+    BedrockMantleDriver,
+    OpenAIDriver,
+    VertexAIDriver,
+    xAIDriver,
+} from '../src/index.js';
 import { answerText } from './assertions.js';
 import { getLowEffortTestOptions, retryUnlessRateLimited, withRateLimitBackoff } from './utils.js';
 
@@ -81,6 +88,17 @@ if (process.env.BEDROCK_REGION) {
     });
 } else {
     console.warn('Bedrock tests are skipped: BEDROCK_REGION environment variable is not set');
+}
+
+if (process.env.BEDROCK_MANTLE_REGION) {
+    drivers.push({
+        name: 'bedrock-mantle',
+        driver: new BedrockMantleDriver({ region: process.env.BEDROCK_MANTLE_REGION }),
+        textModel: 'openai.gpt-6-luna',
+        visionModel: 'openai.gpt-6-luna',
+    });
+} else {
+    console.warn('Bedrock Mantle tests are skipped: BEDROCK_MANTLE_REGION environment variable is not set');
 }
 
 if (process.env.XAI_API_KEY) {
