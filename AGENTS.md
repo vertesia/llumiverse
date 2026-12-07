@@ -186,6 +186,16 @@ turn without standby tools, the full prefix with them). Later requests replay th
 option (`conversationDeclaresTools(conversation)` from `@llumiverse/core` tells a caller when it can leave them
 out); inline tools need no standby declaration.
 
+### OpenAI Tool Changes
+
+OpenAI Responses conversations on GPT-5.4 and later (OpenAI, Microsoft Foundry and Bedrock Mantle) keep `tools` as the
+first request declared them (`drivers/src/openai/tool-changes.ts`), since a different `tools` array misses the prompt
+cache. A tool offered later is appended in a developer-role `additional_tools` input item, which stays at its position
+in the conversation; a tool no longer offered is hidden with `tool_choice: allowed_tools`; and a request without tools
+keeps the declared ones with `tool_choice: none`. A changed definition declares the requested tools again. The state is
+stored in `_llumiverse_meta.openai_tools`; a compaction, or a model or host without tool changes, drops it together with
+the `additional_tools` items.
+
 ### Server-Side Compaction
 
 `ExecutionOptions.compaction` asks the provider to summarize a long conversation once its input reaches
