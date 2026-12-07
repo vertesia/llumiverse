@@ -13,7 +13,7 @@ import { type AbstractDriver, type ExecutionOptions, PromptRole, type PromptSegm
 import 'dotenv/config';
 import { GoogleAuth } from 'google-auth-library';
 import { describe, expect, test } from 'vitest';
-import { BedrockDriver, GroqDriver, OpenAIDriver, VertexAIDriver } from '../src/index.js';
+import { BedrockDriver, BedrockMantleDriver, GroqDriver, OpenAIDriver, VertexAIDriver } from '../src/index.js';
 import {
     completionResultToString,
     getLowEffortTestOptions,
@@ -71,6 +71,16 @@ if (process.env.BEDROCK_REGION) {
     });
 } else {
     console.warn('Bedrock tests are skipped: BEDROCK_REGION environment variable is not set');
+}
+
+if (process.env.BEDROCK_MANTLE_REGION) {
+    drivers.push({
+        name: 'bedrock-mantle',
+        driver: new BedrockMantleDriver({ region: process.env.BEDROCK_MANTLE_REGION }),
+        models: ['openai.gpt-6-luna'],
+    });
+} else {
+    console.warn('Bedrock Mantle tests are skipped: BEDROCK_MANTLE_REGION environment variable is not set');
 }
 
 if (process.env.GROQ_API_KEY) {
