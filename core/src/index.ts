@@ -1,5 +1,6 @@
 export * from '@llumiverse/common';
 export * from './auth-errors.js';
+export * from './conversation/index.js';
 export * from './conversation-utils.js';
 export type { AbstractDriver, Driver } from './Driver.js';
 export type * from './embedding-batch.js';
