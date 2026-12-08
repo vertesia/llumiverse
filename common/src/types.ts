@@ -1070,6 +1070,81 @@ export enum ModelType {
 
 // ============== training =====================
 
+/** Shared across copies of this package, so the guard holds when more than one is loaded. */
+const DATA_SOURCE_ERROR_BRAND = Symbol.for('llumiverse.DataSourceError');
+
+export interface DataSourceErrorOptions {
+    /**
+     * Whether reading the source again can succeed: true for a transient failure of the content host,
+     * false for content that is missing or refused. The source decides: nothing downstream can tell.
+     */
+    retryable: boolean;
+    /** The status the source itself answered with (for example the HTTP status of the content host). */
+    status?: number;
+    cause?: unknown;
+}
+
+/**
+ * Thrown by a {@link DataSource} that cannot be read.
+ *
+ * It describes the input, not the model provider: `status` is the source's own status and is never a
+ * provider response. A driver never classifies it as one. Where a driver normalizes errors, this error,
+ * met directly or in a `cause` chain, becomes a `LlumiverseError` named `DataSourceError` with this
+ * error's `retryable`, no `code`, and this error as `originalError`. A call that reads its inputs before
+ * that (embedding inputs, a decision request) throws it as it is. `DataSourceError.find` matches both.
+ */
+export class DataSourceError extends Error {
+    readonly [DATA_SOURCE_ERROR_BRAND] = true;
+
+    /** Whether reading the source again can succeed. */
+    readonly retryable: boolean;
+
+    /** The source's own status. Never the status of a model provider. */
+    readonly status?: number;
+
+    constructor(message: string, options: DataSourceErrorOptions) {
+        super(message, options.cause === undefined ? undefined : { cause: options.cause });
+        this.name = 'DataSourceError';
+        this.retryable = options.retryable;
+        this.status = options.status;
+    }
+
+    /** Type guard that also recognises an instance created by another copy of this package. */
+    static isDataSourceError(error: unknown): error is DataSourceError {
+        return (
+            typeof error === 'object' &&
+            error !== null &&
+            (error as { [DATA_SOURCE_ERROR_BRAND]?: unknown })[DATA_SOURCE_ERROR_BRAND] === true
+        );
+    }
+
+    /**
+     * The first DataSourceError in `error` and the errors it wraps (`cause`, and the `originalError` of a
+     * `LlumiverseError`), if any.
+     */
+    static find(error: unknown): DataSourceError | undefined {
+        const seen = new Set<unknown>();
+        const pending = [error];
+        while (pending.length > 0) {
+            const current = pending.shift();
+            if (typeof current !== 'object' || current === null || seen.has(current)) continue;
+            if (DataSourceError.isDataSourceError(current)) return current;
+            seen.add(current);
+            const wrapper = current as { cause?: unknown; originalError?: unknown };
+            pending.push(wrapper.cause, wrapper.originalError);
+        }
+        return undefined;
+    }
+}
+
+/**
+ * A source of prompt or training content (a file, a URL, an inline payload) that a driver reads while it
+ * builds a request.
+ *
+ * An implementation reports a failed read by throwing a {@link DataSourceError}. Drivers then report it as a
+ * failure of the input, with the retryability the source gave, and never classify it as a response of the
+ * model provider.
+ */
 export interface DataSource {
     name: string;
     mime_type: string;

@@ -617,7 +617,7 @@ export class DefaultCompletionStream<PromptT = unknown> extends ManagedCompletio
             if (LlumiverseError.isLlumiverseError(error)) {
                 throw error;
             }
-            throw this.driver.formatLlumiverseError(error, {
+            throw this.driver.toLlumiverseError(error, {
                 provider: this.driver.provider,
                 model: this.options.model,
                 operation: 'stream',
@@ -662,7 +662,7 @@ export class DefaultCompletionStream<PromptT = unknown> extends ManagedCompletio
                 : this.driver.buildStreamingConversation(this.prompt, accumulatedResults, toolUseArray, this.options);
         } catch (error: unknown) {
             if (LlumiverseError.isLlumiverseError(error)) throw error;
-            throw this.driver.formatLlumiverseError(error, {
+            throw this.driver.toLlumiverseError(error, {
                 provider: this.driver.provider,
                 model: this.options.model,
                 operation: 'stream',
@@ -681,7 +681,7 @@ export class DefaultCompletionStream<PromptT = unknown> extends ManagedCompletio
             if (LlumiverseError.isLlumiverseError(error)) {
                 throw error;
             }
-            throw this.driver.formatLlumiverseError(error, {
+            throw this.driver.toLlumiverseError(error, {
                 provider: this.driver.provider,
                 model: this.options.model,
                 operation: 'stream',
@@ -746,7 +746,7 @@ export class FallbackCompletionStream<PromptT = unknown> extends ManagedCompleti
             if (LlumiverseError.isLlumiverseError(error)) {
                 throw error;
             }
-            throw this.driver.formatLlumiverseError(error, {
+            throw this.driver.toLlumiverseError(error, {
                 provider: this.driver.provider,
                 model: this.options.model,
                 operation: 'stream',

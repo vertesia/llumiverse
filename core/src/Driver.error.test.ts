@@ -1,6 +1,8 @@
 import {
     type AIModel,
     type Completion,
+    type DataSource,
+    DataSourceError,
     type DriverCompletionStream,
     type DriverOptions,
     type EmbeddingsOptions,
@@ -361,6 +363,152 @@ describe('AbstractDriver prompt creation errors', () => {
         await expect(
             driver.execute([{ role: PromptRole.user, content: 'prompt' }], { model: 'test-model' }),
         ).rejects.toBe(classified);
+    });
+});
+
+describe('AbstractDriver data source errors', () => {
+    // Every source status a content host can answer with, plus a failure that has none. Messages carry the
+    // words the provider heuristics read as transient, and the source's own verdict must still win.
+    const HEURISTIC_MESSAGES = ['Request timeout', 'Too many requests (status: 429)', 'rate limit exceeded', 'gone'];
+    const RETRYABLE = [true, false] as const;
+    const statuses = [undefined, ...Array.from({ length: 200 }, (_, index) => 400 + index)];
+    const cases = statuses.map((status, index) => ({
+        status,
+        retryable: RETRYABLE[index % RETRYABLE.length],
+        message: `Failed to read source: ${HEURISTIC_MESSAGES[index % HEURISTIC_MESSAGES.length]}`,
+    }));
+
+    function sourceError(testCase: (typeof cases)[number]): DataSourceError {
+        return new DataSourceError(testCase.message, { retryable: testCase.retryable, status: testCase.status });
+    }
+
+    function expectDataSourceFailure(error: unknown, source: DataSourceError, operation: string) {
+        expect(error).toBeInstanceOf(LlumiverseError);
+        expect(error).toMatchObject({
+            name: 'DataSourceError',
+            message: source.message,
+            retryable: source.retryable,
+            originalError: source,
+            context: { provider: 'test-provider', model: 'test-model', operation },
+        });
+        expect(getProp(error, 'code')).toBeUndefined();
+    }
+
+    /** Reads its files while it formats the prompt or sends the request, as multimodal drivers do. */
+    class FileReadingDriver extends TestDriver {
+        readAt: 'prompt' | 'request' = 'prompt';
+        wrap = false;
+
+        private async read(files: DataSource[] | undefined): Promise<void> {
+            try {
+                for (const file of files ?? []) await file.getStream();
+            } catch (error: unknown) {
+                if (!this.wrap) throw error;
+                // An SDK that wraps the failure keeps it as the cause, with a status of its own.
+                throw Object.assign(new Error('Connection error.', { cause: error }), { status: 500 });
+            }
+        }
+
+        async createPrompt(segments: { files?: DataSource[] }[]): Promise<string> {
+            if (this.readAt === 'prompt') await this.read(segments.flatMap((segment) => segment.files ?? []));
+            return 'prompt';
+        }
+
+        async requestTextCompletion(): Promise<Completion> {
+            await this.read([failingSource(this.pending)]);
+            return { result: [] };
+        }
+
+        async requestTextCompletionStream(): Promise<DriverCompletionStream> {
+            await this.read([failingSource(this.pending)]);
+            throw new Error('unreachable');
+        }
+
+        pending: DataSourceError = new DataSourceError('unset', { retryable: false });
+    }
+
+    function failingSource(error: DataSourceError): DataSource {
+        const fail = () => Promise.reject(error);
+        return { name: 'file.pdf', mime_type: 'application/pdf', getStream: fail, getURL: fail, getURI: fail };
+    }
+
+    it('recognises an error from another copy of the class, and nothing else', () => {
+        const source = new DataSourceError('unreadable', { retryable: false, status: 404 });
+        const foreign = Object.assign(new Error('unreadable'), { [Symbol.for('llumiverse.DataSourceError')]: true });
+        expect(DataSourceError.isDataSourceError(source)).toBe(true);
+        expect(DataSourceError.isDataSourceError(foreign)).toBe(true);
+        expect(DataSourceError.isDataSourceError(errorWith('unreadable', { status: 404, retryable: false }))).toBe(
+            false,
+        );
+        expect(DataSourceError.find(new Error('outer', { cause: new Error('inner', { cause: source }) }))).toBe(source);
+        // As a driver reports it, and as an SDK error a driver formatted without unwrapping it.
+        const wrapped = new LlumiverseError(
+            'unreadable',
+            false,
+            mockPromptContext,
+            new Error('sdk', { cause: source }),
+        );
+        expect(DataSourceError.find(wrapped)).toBe(source);
+        const cyclic = new Error('cyclic');
+        cyclic.cause = cyclic;
+        expect(DataSourceError.find(cyclic)).toBeUndefined();
+        expect(DataSourceError.find(undefined)).toBeUndefined();
+    });
+
+    it.each(['execute', 'stream'] as const)(
+        'reports a source read while building a %s prompt as an input failure for every source status',
+        async (operation) => {
+            for (const wrap of [false, true]) {
+                for (const testCase of cases) {
+                    const driver = new FileReadingDriver({});
+                    driver.wrap = wrap;
+                    const source = sourceError(testCase);
+                    const segments = [{ role: PromptRole.user, content: 'prompt', files: [failingSource(source)] }];
+                    const error = await (operation === 'execute'
+                        ? driver.execute(segments, { model: 'test-model' })
+                        : driver.stream(segments, { model: 'test-model' })
+                    ).catch((caught: unknown) => caught);
+                    expectDataSourceFailure(error, source, operation);
+                }
+            }
+        },
+    );
+
+    it('reports a source read while sending the request as an input failure for every source status', async () => {
+        for (const testCase of cases) {
+            const driver = new FileReadingDriver({});
+            driver.readAt = 'request';
+            driver.pending = sourceError(testCase);
+            const segments = [{ role: PromptRole.user, content: 'prompt' }];
+
+            const executed = await driver.execute(segments, { model: 'test-model' }).catch((caught: unknown) => caught);
+            expectDataSourceFailure(executed, driver.pending, 'execute');
+
+            const stream = await driver.stream(segments, { model: 'test-model' });
+            const streamed = await (async () => {
+                for await (const _chunk of stream) {
+                    /* the request fails before any chunk */
+                }
+            })().catch((caught: unknown) => caught);
+            expectDataSourceFailure(streamed, driver.pending, 'stream');
+        }
+    });
+
+    it('cannot be bypassed by a driver that overrides formatLlumiverseError', () => {
+        class OverridingDriver extends TestDriver {
+            formatLlumiverseError(error: unknown, context: LlumiverseErrorContext): LlumiverseError {
+                return new LlumiverseError('provider failure', true, context, error, 503, 'ProviderError');
+            }
+        }
+        const driver = new OverridingDriver({});
+        for (const testCase of cases) {
+            const source = sourceError(testCase);
+            expectDataSourceFailure(driver.toLlumiverseError(source, mockPromptContext), source, 'execute');
+        }
+        expect(driver.toLlumiverseError(new Error('boom'), mockPromptContext)).toMatchObject({
+            name: 'ProviderError',
+            code: 503,
+        });
     });
 });
 
