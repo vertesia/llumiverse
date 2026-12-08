@@ -3,6 +3,7 @@ import {
     Base64DataSource,
     buildEmbeddingsResult,
     type DataSource,
+    DataSourceError,
     dataSourceToBase64,
     type EmbeddingInput,
     type EmbeddingOutput,
@@ -501,14 +502,16 @@ export async function generateBedrockEmbeddings(
         return await generateNovaEmbeddings(driver, normalized, modelId);
     } catch (error) {
         if (LlumiverseError.isLlumiverseError(error)) throw error;
-        // Re-throw plain validation errors (thrown before any HTTP call) as-is.
+        // Re-throw plain validation errors (thrown before any HTTP call) as-is. An input that could not be
+        // read is not one of them, whether or not its source gave a status.
         if (
             error instanceof Error &&
             typeof (error as { $metadata?: unknown }).$metadata === 'undefined' &&
-            typeof (error as { status?: unknown }).status !== 'number'
+            typeof (error as { status?: unknown }).status !== 'number' &&
+            DataSourceError.find(error) === undefined
         )
             throw error;
-        throw driver.formatLlumiverseError(error, {
+        throw driver.toLlumiverseError(error, {
             provider: 'bedrock',
             model: modelId,
             operation: 'execute',

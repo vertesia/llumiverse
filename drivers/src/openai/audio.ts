@@ -228,7 +228,7 @@ export async function executeOpenAIAudio(
 
 /** Execute a finite SDK audio request without retaining multipart input in a prompt or conversation. */
 export async function executeOpenAIAudioRequest<PromptT>(
-    driver: Pick<AbstractDriver, 'createExecutionHttpAgentScope' | 'formatLlumiverseError' | 'provider'>,
+    driver: Pick<AbstractDriver, 'createExecutionHttpAgentScope' | 'toLlumiverseError' | 'provider'>,
     service: OpenAI,
     segments: PromptSegment[],
     options: ExecutionOptions,
@@ -248,7 +248,7 @@ export async function executeOpenAIAudioRequest<PromptT>(
         );
         return stripAudioFromCompletion({ ...completion, prompt: emptyPrompt, execution_time: Date.now() - start });
     } catch (error) {
-        throw driver.formatLlumiverseError(error, {
+        throw driver.toLlumiverseError(error, {
             provider: driver.provider,
             model: options.model,
             operation: 'execute',

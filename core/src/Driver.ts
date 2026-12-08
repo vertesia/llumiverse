@@ -10,6 +10,7 @@ import {
     type Completion,
     type CompletionStream,
     type DataSource,
+    DataSourceError,
     type DecisionsOptions,
     type DecisionsResult,
     type DriverCompletionStream,
@@ -351,7 +352,7 @@ export abstract class AbstractDriver<OptionsT extends DriverOptions = DriverOpti
             if (LlumiverseError.isLlumiverseError(error)) {
                 throw error;
             }
-            throw this.formatLlumiverseError(error, {
+            throw this.toLlumiverseError(error, {
                 provider: this.provider,
                 model: options.model,
                 operation: 'execute',
@@ -377,7 +378,7 @@ export abstract class AbstractDriver<OptionsT extends DriverOptions = DriverOpti
             if (signal?.aborted || LlumiverseError.isLlumiverseError(error)) {
                 throw error;
             }
-            throw this.formatLlumiverseError(error, { provider: this.provider, model: options.model, operation });
+            throw this.toLlumiverseError(error, { provider: this.provider, model: options.model, operation });
         }
     }
 
@@ -414,7 +415,7 @@ export abstract class AbstractDriver<OptionsT extends DriverOptions = DriverOpti
                     }
                     // Normalize here; the request/run boundary logs the resulting error once with
                     // the final severity and correlation context. In particular, never log prompts.
-                    throw this.formatLlumiverseError(error, {
+                    throw this.toLlumiverseError(error, {
                         provider: this.provider,
                         model: options.model,
                         operation: 'execute',
@@ -521,7 +522,30 @@ export abstract class AbstractDriver<OptionsT extends DriverOptions = DriverOpti
     }
 
     /**
-     * Format an error into LlumiverseError. Override in driver implementations
+     * Normalize an error raised while building or running a request. Call this, not
+     * {@link formatLlumiverseError}, wherever the failing code may have read a `DataSource`.
+     *
+     * A {@link DataSourceError} anywhere in the `cause` chain is a failure to read an input, not a provider
+     * response, so it bypasses the provider classification: the result is named `DataSourceError`, keeps the
+     * source's `retryable`, and has no `code`, because the source's status is not the provider's.
+     */
+    public toLlumiverseError(error: unknown, context: LlumiverseErrorContext): LlumiverseError {
+        const sourceError = DataSourceError.find(error);
+        if (sourceError) {
+            return new LlumiverseError(
+                sourceError.message,
+                sourceError.retryable,
+                context,
+                sourceError,
+                undefined,
+                'DataSourceError',
+            );
+        }
+        return this.formatLlumiverseError(error, context);
+    }
+
+    /**
+     * Format a provider error into LlumiverseError. Override in driver implementations
      * to provide provider-specific error parsing.
      *
      * The default implementation uses common patterns:
