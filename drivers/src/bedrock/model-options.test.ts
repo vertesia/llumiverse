@@ -109,6 +109,53 @@ describe('Bedrock Converse Grok options', () => {
     });
 });
 
+describe('Bedrock Converse Amazon Ergo options', () => {
+    type ResultSchema = Parameters<BedrockDriver['preparePayload']>[1]['result_schema'];
+    const prepare = (model: string, model_options: ModelOptions, result_schema?: ResultSchema) =>
+        new BedrockDriver({ region: 'us-east-1' }).preparePayload(
+            { modelId: model, messages: [{ role: 'user', content: [{ text: 'hello' }] }] },
+            { model, model_options, ...(result_schema && { result_schema }) },
+        );
+
+    it.each(['low', 'xhigh', 'max'] as const)(
+        'transports supplied Ergo effort %s through the reasoning field',
+        (effort) => {
+            const request = prepare('global.amazon.ergo-1.0', {
+                _option_id: 'bedrock-converse',
+                effort,
+                max_tokens: 8192,
+            });
+            expect(request.additionalModelRequestFields).toEqual({ reasoning: { effort } });
+            expect(request.inferenceConfig).toMatchObject({ maxTokens: 8192 });
+        },
+    );
+
+    it('transports effort for the inference-profile ARNs that model listing returns', () => {
+        const request = prepare('arn:aws:bedrock:us-east-1:123456789012:inference-profile/global.amazon.ergo-1.0', {
+            _option_id: 'bedrock-converse',
+            effort: 'high',
+        });
+        expect(request.additionalModelRequestFields).toEqual({ reasoning: { effort: 'high' } });
+    });
+
+    it('accepts the legacy reasoning_effort alias for Ergo', () => {
+        const request = prepare('us.amazon.ergo-1.0', { _option_id: 'bedrock-converse', reasoning_effort: 'medium' });
+        expect(request.additionalModelRequestFields).toEqual({ reasoning: { effort: 'medium' } });
+    });
+
+    it('omits the reasoning field when Ergo effort is not supplied', () => {
+        const request = prepare('us.amazon.ergo-1.0', { _option_id: 'bedrock-converse' });
+        expect(request.additionalModelRequestFields).toBeUndefined();
+    });
+
+    it('uses native structured output for Ergo instead of a JSON prefill', () => {
+        const schema: ResultSchema = { type: 'object', properties: { a: { type: 'string' } }, required: ['a'] };
+        const request = prepare('global.amazon.ergo-1.0', { _option_id: 'bedrock-converse' }, schema);
+        expect(request.outputConfig).toBeDefined();
+        expect(request.messages?.at(-1)?.role).toBe('user');
+    });
+});
+
 describe('Bedrock Converse closed-weight GPT options', () => {
     it('warns when canonical GPT effort overrides a conflicting alias', () => {
         const logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() };

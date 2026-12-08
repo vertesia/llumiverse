@@ -349,8 +349,9 @@ describe('Azure OpenAI v1 API', () => {
             expect(other).toMatchObject({ model: 'gpt-5.4', prompt_cache_retention: '24h' });
             expect(other.prompt_cache_options).toBeUndefined();
             expect(JSON.stringify(other.input)).not.toContain('prompt_cache_breakpoint');
-            // The configured deployment follows its sourceModel.
-            expect(primary).toMatchObject({ model: 'primary', prompt_cache_options: { mode: 'explicit', ttl: '12h' } });
+            // The configured deployment follows its sourceModel; a conversation keeps the default implicit mode.
+            expect(primary).toMatchObject({ model: 'primary', prompt_cache_options: { ttl: '12h' } });
+            expect(primary.prompt_cache_retention).toBeUndefined();
         } finally {
             await driver.destroy();
         }

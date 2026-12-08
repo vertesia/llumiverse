@@ -493,6 +493,8 @@ describe('Bedrock service tier options', () => {
         ['global.amazon.nova-2-lite-v1:0', ['default', 'flex', 'priority']],
         ['deepseek.v3-v1:0', ['default']],
         ['deepseek.v3.2', ['default', 'flex', 'priority']],
+        ['global.amazon.ergo-1.0', ['default', 'flex']],
+        ['us.amazon.ergo-2.0', ['default', 'flex']],
         ['google.gemma-2-9b-it', ['default']],
         ['google.gemma-3-4b-it', ['default', 'flex', 'priority']],
         ['minimax.minimax-m1', ['default']],
@@ -560,6 +562,9 @@ describe('Bedrock open-weight model cards', () => {
         ['global.xai.grok-4.7', 500_000, undefined],
         ['xai.grok-4.3', 1_000_000, undefined],
         ['mistral.mistral-large-4-0', 1_000_000, undefined],
+        ['global.amazon.ergo-1.0', 1_000_000, 131_072],
+        ['us.amazon.ergo-1.0', 1_000_000, 131_072],
+        ['amazon.ergo-1.5', 1_000_000, 131_072],
     ])('resolves documented limits for %s', (model, context_window, max_output_tokens) => {
         const knowledge = getBedrockModelKnowledge(model);
         expect(knowledge.context_window).toBe(context_window);
@@ -610,6 +615,37 @@ describe('Bedrock open-weight model cards', () => {
             max_output_tokens: 4_096,
             input: { image: false },
         });
+    });
+
+    it.each(['global.amazon.ergo-1.0', 'us.amazon.ergo-1.0', 'amazon.ergo-2.0'])(
+        'describes Ergo as a text-only tool-calling model for %s',
+        (model) => {
+            expect(resolveModelProfile(model, Providers.bedrock).capabilities).toMatchObject({
+                input: { text: true, image: false, video: false, audio: false },
+                output: { text: true, image: false },
+                tool_support: true,
+                tool_support_streaming: true,
+            });
+            expect(resolveModelProfile(model, Providers.bedrock).reasoning_effort_levels).toEqual([
+                'low',
+                'medium',
+                'high',
+                'xhigh',
+                'max',
+            ]);
+        },
+    );
+
+    it('exposes Ergo effort without none, a default or the sampling controls it rejects', () => {
+        const options = getOptions('global.amazon.ergo-1.0', Providers.bedrock);
+        const names = options.options.map((item) => item.name);
+        expect(options._option_id).toBe('bedrock-converse');
+        expect(names).toEqual(['max_tokens', 'service_tier', 'effort']);
+        expect(options.options.find((item) => item.name === 'max_tokens')).toMatchObject({ max: 131_072 });
+        const effort = options.options.find((item) => item.name === 'effort');
+        if (effort?.type !== OptionType.enum) throw new Error('Missing effort option');
+        expect(Object.values(effort.enum)).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+        expect(effort).not.toHaveProperty('default');
     });
 
     it('exposes Grok effort without stop sequences on Bedrock Runtime', () => {

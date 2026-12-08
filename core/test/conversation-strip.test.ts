@@ -52,6 +52,20 @@ describe('stripBinaryFromConversation', () => {
         expect(result.messages[0].content[0].toolResult.content[1]).toEqual({ text: IMAGE_PLACEHOLDER });
     });
 
+    test('serializes a subtree preserveSubtree keeps and strips the rest', () => {
+        const image = () => ({ image: { format: 'png', source: { bytes: new Uint8Array([137, 80, 78, 71]) } } });
+        const kept = { role: 'user', content: [image()] };
+        const input = { messages: [{ role: 'user', content: [image()] }, kept] };
+
+        const result = stripBinaryFromConversation(input, {
+            ...FORCE_STRIP,
+            preserveSubtree: (value) => value === kept,
+        }) as Tree;
+
+        expect(result.messages[0].content[0]).toEqual({ text: IMAGE_PLACEHOLDER });
+        expect(result.messages[1].content[0].image.source.bytes).toEqual({ _base64: 'iVBORw==' });
+    });
+
     test('should serialize (not strip) by default when no options provided', () => {
         const input = {
             messages: [

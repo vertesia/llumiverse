@@ -1,5 +1,5 @@
 import type { Message, MessageParam, RawMessageStreamEvent, Tool } from '@anthropic-ai/sdk/resources/messages.js';
-import { type ExecutionOptions, Providers, type ToolDefinition } from '@llumiverse/core';
+import { conversationDeclaresTools, type ExecutionOptions, Providers, type ToolDefinition } from '@llumiverse/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     buildClaudeStreamingConversation,
@@ -23,6 +23,7 @@ import {
 const MODEL = 'claude-sonnet-5-5';
 /** A platform that takes tool changes by reference only (no inline tools). */
 const BY_REFERENCE = Providers.vertexai;
+const INLINE_PROVIDER = Providers.anthropic;
 const schema = { type: 'object', properties: { q: { type: 'string' } } } as const;
 const tool = (name: string, description = `${name} tool`): ToolDefinition => ({
     name,
@@ -426,7 +427,7 @@ describe('append-only Claude tool changes', () => {
         });
     });
 
-    it('keeps agent cache breakpoints off tool-change messages', () => {
+    it('puts the agent tail breakpoint on a trailing tool-change message', () => {
         const declared = applyClaudeToolChanges(start(), [tool('a') as Tool]);
         const prompt = applyClaudeToolChanges(
             { ...declared, messages: [...declared.messages, { role: 'user', content: 'more' }] },
@@ -436,8 +437,139 @@ describe('append-only Claude tool changes', () => {
             { model: MODEL, tools: [tool('a'), tool('b')], prompt_cache_key: 'agent-run' },
             prompt,
         );
-        const system = payload.messages.find((m) => m.role === 'system');
-        expect(JSON.stringify(system)).not.toContain('cache_control');
+        // The deferred definition is rendered at its tool_addition block, so the tail marker goes after it.
+        const system = payload.messages.at(-1) as MessageParam;
+        expect(system.role).toBe('system');
+        expect((system.content as { cache_control?: unknown }[]).at(-1)?.cache_control).toEqual({ type: 'ephemeral' });
+        // The turn before the change keeps a marker, for a change of more tools than the provider's lookback.
+        expect(
+            ((payload.messages.at(-2) as MessageParam).content as { cache_control?: unknown }[]).at(-1)?.cache_control,
+        ).toEqual({
+            type: 'ephemeral',
+        });
+    });
+
+    it.each([
+        ['an inline definition carries a marker', 'definition', { cache_control: { type: 'ephemeral' } }],
+        ['an inline definition is deferred', 'definition', { defer_loading: true }],
+        ['a declared tool carries a marker', 'declared', { cache_control: { type: 'ephemeral' } }],
+        ['earlier content carries a nested marker', 'content', { cache_control: { type: 'ephemeral' } }],
+    ] as const)('keeps markers off tool changes when %s in the stored conversation', (_case, where, fields) => {
+        const declared = applyClaudeToolChanges(start(), [tool('a') as Tool, tool('c') as Tool], true);
+        const prompt = applyClaudeToolChanges(
+            { ...declared, messages: [...declared.messages, { role: 'user', content: 'more' }] },
+            [tool('a') as Tool, tool('c') as Tool, tool('b') as Tool],
+            true,
+        );
+        // A caller edits the stored conversation.
+        if (where === 'definition') {
+            const change = prompt.messages.at(-1)?.content as unknown as {
+                tool: { definition: Record<string, unknown> };
+            }[];
+            Object.assign(change[0].tool.definition, fields);
+        } else if (where === 'declared') {
+            const state = getClaudeToolState(prompt);
+            Object.assign(state?.declared[0].definition ?? {}, fields);
+        } else {
+            prompt.messages.unshift(
+                { role: 'user', content: [{ type: 'text', text: 'start' }] },
+                { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'a', input: {} }] },
+                {
+                    role: 'user',
+                    content: [
+                        { type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'r', ...fields }] },
+                    ],
+                },
+                { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+            );
+        }
+        const { payload } = getClaudePayload(
+            { model: MODEL, tools: [tool('a'), tool('c'), tool('b')], prompt_cache_key: 'agent-run' },
+            prompt,
+        );
+        const last = payload.messages.at(-1) as MessageParam;
+        expect(last.role).toBe('system');
+        expect((last.content as unknown as { cache_control?: unknown }[])[0].cache_control).toBeUndefined();
+        // The tail falls back to the last conversation turn, as before tool changes were marked.
+        expect(((payload.messages.at(-2) as MessageParam).content as unknown[]).at(-1)).toEqual({
+            type: 'text',
+            text: 'more',
+            cache_control: { type: 'ephemeral' },
+        });
+    });
+
+    it('marks the tool change when a stored inline definition sets defer_loading: false', () => {
+        const declared = applyClaudeToolChanges(start(), [tool('a') as Tool], true);
+        const prompt = applyClaudeToolChanges(
+            { ...declared, messages: [...declared.messages, { role: 'user', content: 'more' }] },
+            [tool('a') as Tool, tool('b') as Tool],
+            true,
+        );
+        const change = prompt.messages.at(-1)?.content as unknown as {
+            tool: { definition: Record<string, unknown> };
+        }[];
+        change[0].tool.definition.defer_loading = false;
+        const { payload } = getClaudePayload(
+            { model: MODEL, tools: [tool('a'), tool('b')], prompt_cache_key: 'agent-run' },
+            prompt,
+        );
+        const last = payload.messages.at(-1) as MessageParam;
+        expect((last.content as unknown as { cache_control?: unknown }[]).at(-1)?.cache_control).toEqual({
+            type: 'ephemeral',
+        });
+    });
+
+    it('marks the tool change when a schema property or tool input is named cache_control', () => {
+        const schemaTool = {
+            name: 'a',
+            description: 'A tool.',
+            input_schema: { type: 'object', properties: { cache_control: { type: 'string' } } },
+        };
+        const declared = applyClaudeToolChanges(start(), [schemaTool as Tool], true);
+        const prompt = applyClaudeToolChanges(
+            {
+                ...declared,
+                messages: [
+                    ...declared.messages,
+                    {
+                        role: 'assistant',
+                        content: [{ type: 'tool_use', id: 't1', name: 'a', input: { cache_control: 'x' } }],
+                    },
+                    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] },
+                ],
+            },
+            [schemaTool as Tool, tool('b') as Tool],
+            true,
+        );
+        const { payload } = getClaudePayload(
+            { model: MODEL, tools: [schemaTool as never, tool('b')], prompt_cache_key: 'agent-run' },
+            prompt,
+        );
+        const last = payload.messages.at(-1) as MessageParam;
+        expect(last.role).toBe('system');
+        expect((last.content as unknown as { cache_control?: unknown }[]).at(-1)?.cache_control).toEqual({
+            type: 'ephemeral',
+        });
+    });
+
+    it('never marks a system message that is not only a tool change', () => {
+        const { payload } = getClaudePayload(
+            { model: MODEL, prompt_cache_key: 'agent-run' },
+            {
+                messages: [
+                    { role: 'user', content: [{ type: 'text', text: 'Say OK.' }] },
+                    {
+                        role: 'system',
+                        clear_at: 'next_user_message',
+                        content: [{ type: 'text', text: 'Keep it brief.' }],
+                    } as unknown as MessageParam,
+                ],
+            },
+        );
+        expect(JSON.stringify(payload.messages.at(-1))).not.toContain('cache_control');
+        expect((payload.messages[0].content as { cache_control?: unknown }[]).at(-1)?.cache_control).toEqual({
+            type: 'ephemeral',
+        });
     });
 
     it('logs when declared tools override a caller tool choice', () => {
@@ -839,6 +971,122 @@ describe('Claude tool changes across turns', () => {
         expect(t3.payload.messages.filter((m) => m.role === 'system')).toEqual([
             { role: 'system', content: [addition('list_items')] },
         ]);
+    });
+});
+
+describe('Claude standby tools', () => {
+    const standby = { standby_tools: [tool('b'), tool('c')] };
+
+    it('declares standby tools deferred after the loaded tools, then offers one by reference only', async () => {
+        const t1 = await turn(
+            firstPrompt,
+            [tool('a')],
+            undefined,
+            assistantToolUse('c1', 'a'),
+            BY_REFERENCE,
+            MODEL,
+            standby,
+        );
+        expect(t1.payload.tools).toEqual([
+            tool('a'),
+            { ...tool('b'), defer_loading: true },
+            { ...tool('c'), defer_loading: true },
+        ]);
+        expect(getClaudeToolState(t1.conversation)?.visible).toEqual(['a']);
+        expect(t1.payload.messages.some((m) => m.role === 'system')).toBe(false);
+        // The caller can tell standby tools are no longer read.
+        expect(conversationDeclaresTools(undefined)).toBe(false);
+        expect(conversationDeclaresTools(t1.conversation)).toBe(true);
+
+        // Unlocking b keeps `tools` byte for byte and adds it with a tool_addition block.
+        const t2 = await turn(toolResult('c1'), [tool('a'), tool('b')], t1.conversation, assistantToolUse('c2', 'b'));
+        expect(JSON.stringify(withoutCacheControl(t2.payload.tools))).toBe(
+            JSON.stringify(withoutCacheControl(t1.payload.tools)),
+        );
+        expect(t2.payload.messages.at(-1)).toEqual({ role: 'system', content: [addition('b')] });
+        expect(getClaudeToolState(t2.conversation)?.visible).toEqual(['a', 'b']);
+    });
+
+    it('replays the stored declaration and ignores standby tools on later requests', async () => {
+        const t1 = await turn(
+            firstPrompt,
+            [tool('a')],
+            undefined,
+            assistantToolUse('c1', 'a'),
+            BY_REFERENCE,
+            MODEL,
+            standby,
+        );
+        // A rebuilt standby list (e.g. after continue-as-new) must not change the declared tools.
+        const t2 = await turn(
+            toolResult('c1'),
+            [tool('a')],
+            t1.conversation,
+            assistantToolUse('c2', 'a'),
+            BY_REFERENCE,
+            MODEL,
+            {
+                standby_tools: [tool('c'), tool('d')],
+            },
+        );
+        expect(JSON.stringify(withoutCacheControl(t2.payload.tools))).toBe(
+            JSON.stringify(withoutCacheControl(t1.payload.tools)),
+        );
+        const t3 = await turn(toolResult('c2'), [tool('a')], t2.conversation, assistantToolUse('c3', 'a'));
+        expect(JSON.stringify(withoutCacheControl(t3.payload.tools))).toBe(
+            JSON.stringify(withoutCacheControl(t1.payload.tools)),
+        );
+    });
+
+    it('never declares a requested tool as standby, and keeps one definition per name', () => {
+        const declared = applyClaudeToolChanges(start(), [tool('a') as Tool], false, [
+            tool('a', 'standby a') as Tool,
+            tool('b', 'v1') as Tool,
+            { ...tool('b', 'v2'), defer_loading: true, cache_control: { type: 'ephemeral' } } as Tool,
+        ]);
+        expect(getClaudeToolState(declared)).toEqual({
+            declared: [
+                { definition: tool('a'), deferred: false },
+                { definition: tool('b', 'v2'), deferred: true },
+            ],
+            visible: ['a'],
+        });
+    });
+
+    it('declares nothing when the request has no tools, so `tools` is never all deferred', () => {
+        const conversation = applyClaudeToolChanges(start(), [], false, [tool('b') as Tool]);
+        expect(getClaudeToolState(conversation)).toBeUndefined();
+        const later = applyClaudeToolChanges(conversation, [tool('a') as Tool], false, [tool('b') as Tool]);
+        expect(getClaudeToolState(later)?.declared.map((t) => [t.definition.name, t.deferred])).toEqual([
+            ['a', false],
+            ['b', true],
+        ]);
+    });
+
+    it('ignores standby tools with inline tools, which never change `tools`', async () => {
+        const t1 = await turn(
+            firstPrompt,
+            [tool('a')],
+            undefined,
+            assistantToolUse('c1', 'a'),
+            INLINE_PROVIDER,
+            MODEL,
+            standby,
+        );
+        expect(t1.payload.tools).toEqual([tool('a')]);
+    });
+
+    it('ignores standby tools on models without tool changes', async () => {
+        const t1 = await turn(
+            firstPrompt,
+            [tool('a')],
+            undefined,
+            assistantToolUse('c1', 'a'),
+            BY_REFERENCE,
+            'claude-sonnet-5',
+            standby,
+        );
+        expect(t1.payload.tools).toEqual([tool('a')]);
     });
 });
 

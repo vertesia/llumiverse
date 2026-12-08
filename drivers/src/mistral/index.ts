@@ -26,6 +26,7 @@ import {
     Providers,
     ReplayedToolNames,
     readStreamAsBase64,
+    setConversationMeta,
     stripBase64ImagesFromConversation,
     stripHeartbeatsFromConversation,
     type TextFallbackOptions,
@@ -570,12 +571,32 @@ function mapMistralUsage(response: ChatCompletionResponse): ExecutionTokenUsage 
     };
 }
 
+/**
+ * The messages of the request the model is still working on: from the last user message that is not the images of a
+ * tool result, when the conversation ends in a tool call. Empty once the model has answered. Images stay in these
+ * messages, as in the Claude drivers.
+ */
+function mistralActiveTurn(messages: MistralPrompt['messages']): Set<unknown> {
+    const last = messages.at(-1);
+    if (last?.role !== 'assistant' || !(last as { toolCalls?: unknown[] }).toolCalls?.length) return new Set();
+    const start = messages.findLastIndex(
+        (message, index) => message.role === 'user' && messages[index - 1]?.role !== 'tool',
+    );
+    return new Set(start >= 0 ? messages.slice(start) : []);
+}
+
 function finalizeMistralConversation(
     conversation: MistralPrompt,
     message: ChatCompletionRequestMessage,
     options: ExecutionOptions,
 ): MistralPrompt {
-    let completed = incrementConversationTurn({ messages: [...conversation.messages, message] }) as MistralPrompt;
+    // Count from the turn the stored conversation reached: the conversation is rebuilt without its metadata.
+    let completed = incrementConversationTurn(
+        setConversationMeta(
+            { messages: [...conversation.messages, message] },
+            getConversationMeta(options.conversation),
+        ),
+    ) as MistralPrompt;
     const currentTurn = getConversationMeta(completed).turnNumber;
     const preserveSubtree = (value: unknown): boolean => {
         if (!value || typeof value !== 'object') return false;
@@ -597,7 +618,11 @@ function finalizeMistralConversation(
         textMaxTokens: options.stripTextMaxTokens,
         preserveSubtree,
     };
-    completed = stripBase64ImagesFromConversation(completed, stripOptions) as MistralPrompt;
+    const activeTurn = mistralActiveTurn(completed.messages);
+    completed = stripBase64ImagesFromConversation(completed, {
+        ...stripOptions,
+        preserveSubtree: (value) => activeTurn.has(value) || preserveSubtree(value),
+    }) as MistralPrompt;
     completed = truncateLargeTextInConversation(completed, stripOptions) as MistralPrompt;
     completed = stripHeartbeatsFromConversation(completed, {
         keepForTurns: options.stripHeartbeatsAfterTurns ?? 1,

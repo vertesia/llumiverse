@@ -52,19 +52,19 @@ Prefer sparse, change-scoped verification in llumiverse unless the user explicit
 - TypeScript strict mode with `noUnusedLocals`/`noUnusedParameters` enabled
 - ESM modules with node-next resolution
 - Async patterns:
-  - Use async/await with proper error handling
-  - No floating promises allowed
-  - Always catch and handle exceptions appropriately
+    - Use async/await with proper error handling
+    - No floating promises allowed
+    - Always catch and handle exceptions appropriately
 - Objects: use shorthand notation where applicable
 - Naming conventions:
-  - Unused variables prefix: `_` (e.g., `_unused`)
-  - Line length: 120 characters maximum
-  - Use 4-space indentation
-  - Use single quotes for strings
+    - Unused variables prefix: `_` (e.g., `_unused`)
+    - Line length: 120 characters maximum
+    - Use 4-space indentation
+    - Use single quotes for strings
 - Component patterns: follow existing naming, directory structure and import patterns
 - Type safety:
-  - Always use proper typing - avoid `any` when possible
-  - Use TypeScript utility types where appropriate
+    - Always use proper typing - avoid `any` when possible
+    - Use TypeScript utility types where appropriate
 - Error handling: use proper error types and propagation, especially with async code
 - Formatting: follows `biome.json` in this repository
 
@@ -177,6 +177,24 @@ conversation that already holds definitions keeps using them. Elsewhere (beta
 by name, and a changed tool is replaced in place. The tool state is stored in
 `_llumiverse_meta.claude_tools`, so keep `_llumiverse_meta` with the conversation when storing or editing it.
 Unsupported models receive `tools` as before, without the tool-change blocks.
+
+`ExecutionOptions.standby_tools` lists tools the caller may offer later (for example the tools a skill unlocks). By
+reference, the first request that declares the conversation's tools sends them after `tools` with
+`defer_loading: true`, so offering one later only adds a `tool_addition` block. Appending a tool to `tools` instead
+makes Bedrock re-write the whole cached prefix (measured 2026-11-23 on Claude Haiku 5.5: 0 tokens read on the unlock
+turn without standby tools, the full prefix with them). Later requests replay the stored declaration and ignore the
+option (`conversationDeclaresTools(conversation)` from `@llumiverse/core` tells a caller when it can leave them
+out); inline tools need no standby declaration.
+
+### OpenAI Tool Changes
+
+OpenAI Responses conversations on GPT-5.4 and later (OpenAI, Microsoft Foundry and Bedrock Mantle) keep `tools` as the
+first request declared them (`drivers/src/openai/tool-changes.ts`), since a different `tools` array misses the prompt
+cache. A tool offered later is appended in a developer-role `additional_tools` input item, which stays at its position
+in the conversation; a tool no longer offered is hidden with `tool_choice: allowed_tools`; and a request without tools
+keeps the declared ones with `tool_choice: none`. A changed definition declares the requested tools again. The state is
+stored in `_llumiverse_meta.openai_tools`; a compaction, or a model or host without tool changes, drops it together with
+the `additional_tools` items.
 
 ### Server-Side Compaction
 

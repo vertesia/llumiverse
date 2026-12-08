@@ -52,6 +52,7 @@ import {
     ReplayedToolNames,
     readStreamAsBase64,
     type StatelessExecutionOptions,
+    setConversationMeta,
     stripBase64ImagesFromConversation,
     stripHeartbeatsFromConversation,
     type ToolDefinition,
@@ -486,6 +487,20 @@ function extractCompletionResults(content: Content, includeThoughts = true): Com
     return results;
 }
 
+/**
+ * The contents of the request the model is still working on: from the last user turn that is not a tool result, when
+ * the conversation ends in a function call. Empty once the model has answered. Images stay in these contents, as in
+ * the Claude drivers, so a model in the middle of a tool loop keeps seeing what its tools returned.
+ */
+export function geminiActiveTurn(contents: Content[]): Set<unknown> {
+    const last = contents.at(-1);
+    if (last?.role !== 'model' || !last.parts?.some((part) => part.functionCall)) return new Set();
+    const start = contents.findLastIndex(
+        (content) => content.role === 'user' && !content.parts?.some((part) => part.functionResponse),
+    );
+    return new Set(start >= 0 ? contents.slice(start) : []);
+}
+
 function finalizeGeminiConversation(
     conversation: Content[],
     assistantContent: Content | undefined,
@@ -493,7 +508,10 @@ function finalizeGeminiConversation(
     options: ExecutionOptions,
 ): GenerateContentPrompt['contents'] {
     let completed = assistantContent ? updateConversation(conversation, [assistantContent]) : conversation;
-    completed = incrementConversationTurn(completed) as Content[];
+    // Count from the turn the stored conversation reached: the history is read as a plain array, without its metadata.
+    completed = incrementConversationTurn(
+        setConversationMeta(completed, getConversationMeta(options.conversation)),
+    ) as Content[];
     const currentTurn = getConversationMeta(completed).turnNumber;
     const preserveSubtree = (value: unknown): boolean => {
         if (!value || typeof value !== 'object') return false;
@@ -506,7 +524,12 @@ function finalizeGeminiConversation(
         textMaxTokens: options.stripTextMaxTokens,
         preserveSubtree,
     };
-    let processed = stripBase64ImagesFromConversation(completed, stripOptions);
+    const items = unwrapConversationArray<Content>(completed) ?? completed;
+    const activeTurn = geminiActiveTurn(items);
+    let processed = stripBase64ImagesFromConversation(completed, {
+        ...stripOptions,
+        preserveSubtree: (value) => activeTurn.has(value) || preserveSubtree(value),
+    });
     processed = truncateLargeTextInConversation(processed, stripOptions);
     processed = stripHeartbeatsFromConversation(processed, {
         keepForTurns: options.stripHeartbeatsAfterTurns ?? 1,

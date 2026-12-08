@@ -1,4 +1,11 @@
-import { Base64DataSource, type ExecutionOptions, ModelType, PromptRole, Providers } from '@llumiverse/core';
+import {
+    Base64DataSource,
+    type ExecutionOptions,
+    getConversationMeta,
+    ModelType,
+    PromptRole,
+    Providers,
+} from '@llumiverse/core';
 import { InvalidRequestError, RequestTimeoutError } from '@mistralai/mistralai/models/errors';
 import { describe, expect, it, vi } from 'vitest';
 import { MistralAIDriver } from './index.js';
@@ -21,6 +28,76 @@ describe('MistralAIDriver official SDK transport', () => {
         );
 
         expect(complete.mock.calls[0][1]).toEqual({ signal: undefined, timeoutMs: 1_800_000 });
+    });
+
+    it('counts turns from the stored conversation', async () => {
+        const driver = new MistralAIDriver({ apiKey: 'test-key' });
+        Object.defineProperty(driver.client.chat, 'complete', {
+            value: vi.fn(async () => ({
+                choices: [{ index: 0, finishReason: 'stop', message: { role: 'assistant', content: 'done' } }],
+                usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+            })),
+        });
+        let conversation: unknown;
+        for (const turn of [1, 2, 3]) {
+            conversation = (
+                await driver.requestTextCompletion(
+                    { messages: [{ role: 'user', content: `turn ${turn}` }] },
+                    { model: 'mistral-small-latest', conversation },
+                )
+            ).conversation;
+            expect(getConversationMeta(conversation).turnNumber).toBe(turn);
+        }
+    });
+
+    it('keeps images while the model is still calling tools', async () => {
+        const driver = new MistralAIDriver({ apiKey: 'test-key' });
+        let answer = false;
+        Object.defineProperty(driver.client.chat, 'complete', {
+            value: vi.fn(async () => ({
+                choices: [
+                    {
+                        index: 0,
+                        finishReason: answer ? 'stop' : 'tool_calls',
+                        message: answer
+                            ? { role: 'assistant', content: 'Done.' }
+                            : {
+                                  role: 'assistant',
+                                  content: '',
+                                  toolCalls: [
+                                      { id: 'c1', type: 'function', function: { name: 'look', arguments: '{}' } },
+                                  ],
+                              },
+                    },
+                ],
+                usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+            })),
+        });
+        const image = { type: 'image_url', imageUrl: `data:image/png;base64,${'a'.repeat(2000)}` };
+        const toolTurn = () => ({
+            messages: [
+                { role: 'tool', toolCallId: 'c1', content: 'seen' },
+                { role: 'user', content: [image] },
+            ],
+        });
+        let conversation: unknown;
+        const run = async (prompt: unknown) => {
+            conversation = (
+                await driver.requestTextCompletion(prompt as never, {
+                    model: 'mistral-small-latest',
+                    conversation,
+                    stripImagesAfterTurns: 2,
+                })
+            ).conversation;
+        };
+        await run({ messages: [{ role: 'user', content: [{ type: 'text', text: 'Look.' }, image] }] });
+        await run(toolTurn());
+        await run(toolTurn());
+        expect(JSON.stringify(conversation)).not.toContain('[Image removed from conversation history]');
+
+        answer = true;
+        await run(toolTurn());
+        expect(JSON.stringify(conversation)).not.toContain('a'.repeat(2000));
     });
 
     it('enriches standard inference listings through the shared model directory', async () => {

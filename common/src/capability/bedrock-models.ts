@@ -48,6 +48,17 @@ export function normalizeBedrockModelId(model: string): string {
     return modelId.replace(GEO_PREFIX, '');
 }
 
+/** Amazon Ergo, which Bedrock serves through its cross-Region inference profiles. */
+export function isBedrockErgoModel(model: string): boolean {
+    return normalizeBedrockModelId(model).startsWith('amazon.ergo-');
+}
+
+/**
+ * Ergo always reasons: Converse rejects `none` and `minimal` effort.
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html
+ */
+export const BEDROCK_ERGO_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+
 type BedrockServiceTier = 'default' | 'flex' | 'priority' | 'reserved';
 
 function bedrockArnResource(model: string): string | undefined {
@@ -87,6 +98,10 @@ export function getBedrockServiceTiers(model: string, baseModelId?: string): rea
         }
         return ['default'];
     }
+
+    // Ergo lists Standard, Flex and Batch (Batch is not a request tier); Priority is not offered.
+    // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html
+    if (isBedrockErgoModel(modelId)) return ['default', 'flex'];
 
     // Qwen3 Coder Next is Standard-only even though the other Qwen3 Coder variants support both tiers.
     if (modelId.startsWith('qwen.qwen3-coder-next')) return ['default'];
@@ -165,6 +180,9 @@ function getModalities(model: string): Pick<BedrockModelKnowledge, 'input' | 'ou
 
 function getLimits(model: string): Pick<BedrockModelKnowledge, 'context_window' | 'max_output_tokens'> {
     if (model.includes('ai21.jamba')) return { context_window: 256_000, max_output_tokens: 4_096 };
+    // Later Ergo generations inherit the 1.0 limits until their card says otherwise.
+    // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html
+    if (isBedrockErgoModel(model)) return { context_window: 1_000_000, max_output_tokens: 131_072 };
     if (model.includes('amazon.nova-2')) return { context_window: 1_000_000, max_output_tokens: 65_535 };
     if (model.includes('amazon.nova-premier')) return { context_window: 1_000_000, max_output_tokens: 25_600 };
     if (model.includes('amazon.nova-micro')) return { context_window: 128_000, max_output_tokens: 5_120 };
@@ -330,6 +348,10 @@ function getRuntimeToolSupport(model: string): Pick<ModelCapabilities, 'tool_sup
     } else if (model.includes('amazon.nova') && !includesAny(model, ['nova-canvas', 'nova-reel'])) {
         toolSupport = true;
         streaming = true;
+    } else if (isBedrockErgoModel(model)) {
+        // Verified live: ConverseStream returns Ergo tool calls, and the follow-up turn accepts its replayed reasoning.
+        toolSupport = true;
+        streaming = true;
     } else if (model.includes('cohere.command-r')) {
         toolSupport = true;
         streaming = true;
@@ -347,7 +369,8 @@ function getRuntimeToolSupport(model: string): Pick<ModelCapabilities, 'tool_sup
         streaming = false;
     } else if (model.startsWith('deepseek.') && !model.includes('deepseek.r1')) {
         toolSupport = true;
-        streaming = false;
+        // Verified live: ConverseStream returns DeepSeek V3.2 tool calls as toolUse blocks.
+        streaming = isFamilyVersionGte(model, 'deepseek.v', 3, 2);
     } else if (model.startsWith('openai.gpt-') || model.startsWith('xai.grok-')) {
         toolSupport = true;
         streaming = true;

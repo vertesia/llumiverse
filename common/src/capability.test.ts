@@ -137,6 +137,17 @@ describe('supportsToolUse streaming default', () => {
         expect(supportsToolUse('meta.llama3-1-70b-instruct-v1:0', Providers.bedrock, false)).toBe(true);
     });
 
+    it.each([
+        ['deepseek.v3.2', true, true],
+        ['arn:aws:bedrock:us-east-1::foundation-model/deepseek.v3.2', true, true],
+        ['deepseek.v3-v1:0', true, false],
+        ['us.deepseek.r1-v1:0', false, false],
+    ])('records Bedrock runtime DeepSeek tool support for %s', (model, tools, streamingTools) => {
+        const caps = getModelCapabilities(model, Providers.bedrock);
+        expect(caps.tool_support).toBe(tools);
+        expect(caps.tool_support_streaming).toBe(streamingTools);
+    });
+
     it('leaves genuinely unknown Bedrock tool support unset', () => {
         const caps = getModelCapabilities('future-provider.unknown-chat-v1', Providers.bedrock);
         expect(caps.tool_support).toBeUndefined();

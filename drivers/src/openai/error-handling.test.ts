@@ -230,7 +230,7 @@ describe('OpenAIResponsesDriverBase prompt caching', () => {
         expect(create).toHaveBeenCalledWith(expect.objectContaining({ prompt_cache_key: 'document-prefix' }));
     });
 
-    it('places an explicit cache boundary before the changing final user message', async () => {
+    it('marks the instructions and the keyed source of a single prompt with explicit breakpoints', async () => {
         const driver = new TestOpenAIResponsesDriver();
         const create = vi.fn().mockResolvedValue({
             status: 'completed',
@@ -269,7 +269,16 @@ describe('OpenAIResponsesDriverBase prompt caching', () => {
             expect.objectContaining({
                 prompt_cache_options: { mode: 'explicit' },
                 input: [
-                    prompt[0],
+                    {
+                        role: 'system',
+                        content: [
+                            {
+                                type: 'input_text',
+                                text: 'review the extraction',
+                                prompt_cache_breakpoint: { mode: 'explicit' },
+                            },
+                        ],
+                    },
                     {
                         ...prompt[1],
                         content: [
@@ -293,7 +302,7 @@ describe('OpenAIResponsesDriverBase prompt caching', () => {
         expect(JSON.stringify(completion.conversation)).not.toContain('prompt_cache_breakpoint');
     });
 
-    it('keeps implicit caching when the prompt has no stable source and task split', async () => {
+    it('keeps implicit caching for a keyed single message with nothing reusable to mark', async () => {
         const driver = new TestOpenAIResponsesDriver();
         const create = vi.fn().mockResolvedValue({
             status: 'completed',
@@ -367,7 +376,16 @@ describe('OpenAIResponsesDriverBase prompt caching', () => {
             expect.objectContaining({
                 prompt_cache_options: { mode: 'explicit' },
                 input: [
-                    prompt[0],
+                    {
+                        role: 'system',
+                        content: [
+                            {
+                                type: 'input_text',
+                                text: 'process the document',
+                                prompt_cache_breakpoint: { mode: 'explicit' },
+                            },
+                        ],
+                    },
                     {
                         ...prompt[1],
                         content: [
@@ -977,6 +995,50 @@ describe('OpenAIResponsesDriverBase Error Handling', () => {
                     undefined,
                 ),
             ).toBe(false);
+        });
+
+        it('should classify exhausted credits as non-retryable even when the SDK reports a rate limit', () => {
+            const rateLimitError = new RateLimitError(
+                429,
+                { code: 'credit_balance_exhausted', message: 'You have no credits remaining' },
+                'You have no credits remaining',
+                new Headers(),
+            );
+
+            expect(
+                exposePrivate<OpenAIResponsesDriverBaseInternals>(driver).isOpenAIErrorRetryable(
+                    rateLimitError,
+                    429,
+                    'credit_balance_exhausted',
+                    undefined,
+                ),
+            ).toBe(false);
+            expect(
+                exposePrivate<OpenAIResponsesDriverBaseInternals>(driver).isOpenAIErrorRetryable(
+                    new APIError(429, {}, 'Error', new Headers()),
+                    429,
+                    'credit_balance_exhausted',
+                    undefined,
+                ),
+            ).toBe(false);
+        });
+
+        it('should keep an ordinary rate limit retryable', () => {
+            const rateLimitError = new RateLimitError(
+                429,
+                { code: 'rate_limit_exceeded', message: 'Rate limit reached' },
+                'Rate limit reached',
+                new Headers(),
+            );
+
+            expect(
+                exposePrivate<OpenAIResponsesDriverBaseInternals>(driver).isOpenAIErrorRetryable(
+                    rateLimitError,
+                    429,
+                    'rate_limit_exceeded',
+                    undefined,
+                ),
+            ).toBe(true);
         });
 
         it('should classify error types correctly', () => {

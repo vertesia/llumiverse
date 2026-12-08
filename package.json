@@ -1,6 +1,6 @@
 {
     "name": "@llumiverse/parent",
-    "version": "1.7.0-dev.20261120.100641Z",
+    "version": "1.8.0-dev",
     "private": true,
     "license": "Apache-2.0",
     "type": "module",
@@ -10,7 +10,7 @@
         "check:package-licenses": "node scripts/check-package-licenses.mjs",
         "check:write": "pnpm exec biome check --write .",
         "ci:local": "pnpm run ci:renovate && pnpm run check && pnpm run build && pnpm run typecheck:test && pnpm run test:unit",
-        "ci:renovate": "npx --yes --package renovate@44.257.9 -- renovate-config-validator --strict",
+        "ci:renovate": "npx --yes --package renovate@45.4.0 -- renovate-config-validator --strict",
         "clean:outputs": "pnpm -r exec rimraf ./lib ./dist ./.next ./tsconfig.tsbuildinfo ./.tsbuildinfo",
         "format": "pnpm exec biome format --write .",
         "format:check": "pnpm exec biome format .",
@@ -24,8 +24,8 @@
         "test:unit": "pnpm exec turbo run test:unit ${TURBO_CACHE_OPTS:---cache=local:rw,remote:r}"
     },
     "devDependencies": {
-        "@biomejs/biome": "2.6.8",
-        "turbo": "^2.11.12",
+        "@biomejs/biome": "2.6.9",
+        "turbo": "^2.11.13",
         "typescript": "catalog:",
         "vitest": "catalog:"
     },

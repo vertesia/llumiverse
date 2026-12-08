@@ -1,3 +1,4 @@
+import { AGENT_PROMPT_CACHE_KEY_PREFIX } from '@llumiverse/common';
 import {
     type AIModel,
     type Completion,
@@ -74,6 +75,15 @@ import { OpenAICompatibleDriverBase } from './openai_compatible.js';
 import { formatOpenAILikeMultimodalPrompt, getImageMasks, omitUnreadableToolOutputParts } from './openai_format.js';
 import { openAIResponsesContextManagement, trimOpenAIConversationToCompaction } from './responses-compaction.js';
 import { formatOpenAISchema } from './schema.js';
+import {
+    applyOpenAIToolChanges,
+    getOpenAIToolState,
+    isOpenAIAdditionalToolsItem,
+    type OpenAIConversationMeta,
+    type OpenAIToolChanges,
+    openAIToolChoiceForAllowed,
+    supportsOpenAIToolChanges,
+} from './tool-changes.js';
 import { mapOpenAIImageStreamUsage, mapOpenAIImageUsage, mapOpenAIResponsesUsage } from './usage.js';
 
 // Response API types
@@ -185,50 +195,119 @@ function hasExplicitPromptCacheBreakpoint(item: ResponseInputItem): boolean {
     );
 }
 
+/**
+ * Providers whose GPT-5.6 and later Responses endpoints accept `prompt_cache_options` and content-block breakpoints:
+ * documented by OpenAI and Azure, and verified on Bedrock Mantle. Other OpenAI-compatible endpoints keep the
+ * provider's default.
+ */
+const OPENAI_PROMPT_CACHE_LAYOUT_PROVIDERS: ReadonlySet<Providers> = new Set([
+    Providers.openai,
+    Providers.azure_openai,
+    Providers.azure_foundry,
+    Providers.bedrock_mantle,
+]);
+
+/** Whether the input continues a conversation (prior output, tool calls or tool results) rather than a single prompt. */
+function isOpenAIConversationInput(input: ResponseInputItem[]): boolean {
+    return input.some((item) => !('role' in item) || item.role === 'assistant');
+}
+
+/** A copy of an input message whose last content part ends an explicit cache breakpoint. */
+function withOpenAIPromptCacheBreakpoint(item: EasyInputMessage): EasyInputMessage | undefined {
+    const content =
+        typeof item.content === 'string'
+            ? [{ type: 'input_text' as const, text: item.content }]
+            : item.content.map((part) => ({ ...part }));
+    const lastContent = content.at(-1);
+    if (!lastContent) return undefined;
+    lastContent.prompt_cache_breakpoint = { mode: 'explicit' };
+    return { ...item, content };
+}
+
+/**
+ * The user message that holds the source a keyed prompt reuses across calls: the last one carrying an image or a file
+ * before the final message, else the first one after the instructions.
+ */
+function openAIPromptCacheSourceIndex(input: ResponseInputItem[], instructionsEnd: number): number {
+    for (let index = input.length - 2; index > instructionsEnd; index--) {
+        const item = input[index];
+        if (
+            'role' in item &&
+            item.role === 'user' &&
+            'content' in item &&
+            Array.isArray(item.content) &&
+            item.content.some((part) => part.type === 'input_image' || part.type === 'input_file')
+        ) {
+            return index;
+        }
+    }
+    return instructionsEnd + 1;
+}
+
+/**
+ * Chooses the prompt-cache layout for GPT-5.6 and later, following OpenAI's guidance
+ * (https://developers.openai.com/api/docs/guides/prompt-caching):
+ *
+ * - Agent runs and conversations keep the provider's default implicit mode, whose breakpoint follows the latest
+ *   message or tool output. Explicit mode would only look up the breakpoints of the current request and stop caching
+ *   the growing history.
+ * - A single prompt writes only what a later request can reuse: explicit mode with a breakpoint after the leading
+ *   system/developer block (instructions and tools shared by every call of an interaction), and, when the caller sets
+ *   `prompt_cache_key` to reuse a source across calls, after the source: the last user message with an image or a
+ *   file before the final message, else the first user message, which precedes the task that changes between those
+ *   calls. Implicit mode would write the single-use suffix of every call at the cache-write rate. A keyed prompt with
+ *   no separate source keeps implicit mode, so an identical request reads the whole prompt.
+ *
+ * Exception to provider defaults: the single-prompt layout replaces implicit mode, because Llumiverse knows the request
+ * is not a conversation and implicit mode then bills each prompt's cache write without a later read. Breakpoints the
+ * caller already placed are kept, and select explicit mode for a single prompt.
+ */
 function configureOpenAIPromptCaching(
     input: ResponseInputItem[],
     model: string,
+    provider: Providers,
     promptCacheKey: string | undefined,
+    cacheTtl: OpenAIPromptCacheTtl | undefined,
 ): OpenAIPromptCacheConfig {
-    if (!promptCacheKey || !isOpenAIGptVersionGTE(model, 5, 6)) {
+    if (!OPENAI_PROMPT_CACHE_LAYOUT_PROVIDERS.has(provider) || !isOpenAIGptVersionGTE(model, 5, 6)) {
         return { input };
     }
-
+    if (promptCacheKey?.startsWith(AGENT_PROMPT_CACHE_KEY_PREFIX) || isOpenAIConversationInput(input)) {
+        return { input };
+    }
     if (input.some(hasExplicitPromptCacheBreakpoint)) {
         return { input, options: { mode: 'explicit' } };
     }
 
-    const userMessageIndexes = input.flatMap((item, index) => ('role' in item && item.role === 'user' ? [index] : []));
-    if (userMessageIndexes.length < 2) {
-        return { input };
+    let instructionsEnd = -1;
+    while (
+        instructionsEnd + 1 < input.length &&
+        'role' in input[instructionsEnd + 1] &&
+        (input[instructionsEnd + 1] as MutableRoleItem).role !== 'user'
+    ) {
+        instructionsEnd++;
     }
-
-    const sourceIndex =
-        userMessageIndexes.findLast((index) => {
-            const item = input[index];
-            return (
-                'content' in item &&
-                Array.isArray(item.content) &&
-                item.content.some((part) => part.type === 'input_image' || part.type === 'input_file')
-            );
-        }) ?? userMessageIndexes.at(-2);
-    if (sourceIndex === undefined) {
-        return { input };
-    }
-    const source = input[sourceIndex] as EasyInputMessage;
-    const content =
-        typeof source.content === 'string'
-            ? [{ type: 'input_text' as const, text: source.content }]
-            : source.content.map((part) => ({ ...part }));
-    const lastContent = content.at(-1);
-    if (!lastContent) {
-        return { input };
-    }
-    lastContent.prompt_cache_breakpoint = { mode: 'explicit' };
-
     const markedInput = [...input];
-    markedInput[sourceIndex] = { ...source, content };
-    return { input: markedInput, options: { mode: 'explicit' } };
+    const mark = (index: number): boolean => {
+        // The last item is the part that changes between calls; a breakpoint there would only write it.
+        if (index < 0 || index >= input.length - 1) return false;
+        const marked = withOpenAIPromptCacheBreakpoint(input[index] as EasyInputMessage);
+        if (marked) markedInput[index] = marked;
+        return marked !== undefined;
+    };
+    const instructionsMarked = mark(instructionsEnd);
+    const sourceMarked = promptCacheKey !== undefined && mark(openAIPromptCacheSourceIndex(input, instructionsEnd));
+    if (sourceMarked) {
+        return { input: markedInput, options: { mode: 'explicit' } };
+    }
+    // A caller who asked for caching (a key or a lifetime) without a separate source keeps the default mode, which
+    // also writes the whole prompt for an identical request to read.
+    if (promptCacheKey || cacheTtl) {
+        return { input: markedInput };
+    }
+    // Otherwise only the instructions are written; explicit mode without any breakpoint turns caching off, so the
+    // prompt is not billed at the cache-write rate.
+    return { input: instructionsMarked ? markedInput : input, options: { mode: 'explicit' } };
 }
 
 /**
@@ -390,10 +469,12 @@ export class OpenAIResponsesProtocol {
 
         const toolDefs = getToolDefinitions(options.tools);
         const useTools = Boolean(toolDefs?.length && supportsToolUse(options.model, driver.provider, true));
+        const tracked = trackOpenAIToolChanges(driver, options, conversation, useTools ? toolDefs : undefined);
+        conversation = tracked.conversation;
 
         // When no tools are provided but conversation contains function_call/function_call_output
         // items (e.g. checkpoint summary calls), convert them to text to avoid API errors
-        if (!useTools) {
+        if (!useTools && !tracked.changes) {
             conversation = convertOpenAIFunctionItemsToText(conversation);
         }
 
@@ -433,7 +514,9 @@ export class OpenAIResponsesProtocol {
         const promptCache = configureOpenAIPromptCaching(
             replayableResponsesInput(conversation, options, driver),
             promptCacheModel,
+            driver.provider,
             promptCacheKey,
+            model_options?.cache_ttl,
         );
         const toolChoice = getOpenAIResponseToolChoice(model_options);
         const promptCacheRequestOptions = getPromptCacheRequestOptions(
@@ -460,12 +543,14 @@ export class OpenAIResponsesProtocol {
                 // Preserve supplied compatible options even when the Responses SDK does not declare them.
                 ...(model_options?.seed !== undefined && { seed: model_options.seed }),
                 service_tier: asOpenAIResponseServiceTier(model_options?.service_tier),
-                tools: responseTools(prompt, model_options?.image_generation, useTools ? (toolDefs ?? []) : []),
+                tools: responseTools(
+                    prompt,
+                    model_options?.image_generation,
+                    requestFunctionTools(tracked, useTools, toolDefs),
+                ),
                 tool_choice: model_options?.image_generation?.force
                     ? { type: 'image_generation' }
-                    : useTools
-                      ? toolChoice
-                      : undefined,
+                    : requestToolChoice(tracked, useTools, toolChoice, !!model_options?.image_generation),
                 parallel_tool_calls: useTools ? model_options?.parallel_tool_calls : undefined,
                 text: buildResponseTextConfig(
                     parsedSchema,
@@ -504,7 +589,8 @@ export class OpenAIResponsesProtocol {
         return mapResponseStream(
             stream,
             includeThoughts,
-            (response) => finalizeOpenAIResponsesConversation(conversation, response.output, options),
+            (response) =>
+                finalizeOpenAIResponsesConversation(conversation, response.output, options, false, tracked.meta),
             model_options?.image_generation?.output_format,
             { logger: driver.logger, provider: driver.provider, model: options.model },
         );
@@ -547,10 +633,12 @@ export class OpenAIResponsesProtocol {
         let conversation = fixOrphanedToolResults(
             fixOrphanedToolUse(mergeResponsesPrompt(options.conversation, prompt, driver.logger)),
         );
+        const tracked = trackOpenAIToolChanges(driver, options, conversation, useTools ? toolDefs : undefined);
+        conversation = tracked.conversation;
 
         // When no tools are provided but conversation contains function_call/function_call_output
         // items (e.g. checkpoint summary calls), convert them to text to avoid API errors
-        if (!useTools) {
+        if (!useTools && !tracked.changes) {
             conversation = convertOpenAIFunctionItemsToText(conversation);
         }
 
@@ -583,7 +671,9 @@ export class OpenAIResponsesProtocol {
         const promptCache = configureOpenAIPromptCaching(
             replayableResponsesInput(conversation, options, driver),
             promptCacheModel,
+            driver.provider,
             promptCacheKey,
+            model_options?.cache_ttl,
         );
         const toolChoice = getOpenAIResponseToolChoice(model_options);
         const promptCacheRequestOptions = getPromptCacheRequestOptions(
@@ -610,12 +700,14 @@ export class OpenAIResponsesProtocol {
                 // Preserve supplied compatible options even when the Responses SDK does not declare them.
                 ...(model_options?.seed !== undefined && { seed: model_options.seed }),
                 service_tier: asOpenAIResponseServiceTier(model_options?.service_tier),
-                tools: responseTools(prompt, model_options?.image_generation, useTools ? (toolDefs ?? []) : []),
+                tools: responseTools(
+                    prompt,
+                    model_options?.image_generation,
+                    requestFunctionTools(tracked, useTools, toolDefs),
+                ),
                 tool_choice: model_options?.image_generation?.force
                     ? { type: 'image_generation' }
-                    : useTools
-                      ? toolChoice
-                      : undefined,
+                    : requestToolChoice(tracked, useTools, toolChoice, !!model_options?.image_generation),
                 parallel_tool_calls: useTools ? model_options?.parallel_tool_calls : undefined,
                 text: buildResponseTextConfig(
                     parsedSchema,
@@ -657,8 +749,13 @@ export class OpenAIResponsesProtocol {
         }
 
         completion.conversation = res.output.length
-            ? finalizeOpenAIResponsesConversation(conversation, res.output, options)
-            : updateConversation(conversation, createAssistantMessageFromCompletion(completion));
+            ? finalizeOpenAIResponsesConversation(conversation, res.output, options, false, tracked.meta)
+            : (incrementConversationTurn(
+                  withOpenAIConversationMeta(
+                      updateConversation(conversation, createAssistantMessageFromCompletion(completion)),
+                      tracked.meta,
+                  ),
+              ) as ResponseInputItem[]);
 
         return completion;
     }
@@ -692,7 +789,13 @@ export class OpenAIResponsesProtocol {
         logModelOptionException(driver.logger, options.model, options, ['compaction'], 'openai_on_demand_compaction');
         const request: OpenAI.Responses.ResponseCompactParams = {
             model: driver.getResponsesRequestModel(options.model),
-            input: replayableResponsesInput(conversation, options, driver),
+            // The compact endpoint takes no `tools`: the tools an `additional_tools` item added are declared again by
+            // the next request, which starts from the compacted conversation (see trackOpenAIToolChanges).
+            input: replayableResponsesInput(
+                conversation.filter((item) => !isOpenAIAdditionalToolsItem(item)),
+                options,
+                driver,
+            ),
             prompt_cache_key: model_options?.prompt_cache_key ?? options.prompt_cache_key,
         };
         const requestOptions = this.getRequestOptions(driver, options, signal);
@@ -704,7 +807,13 @@ export class OpenAIResponsesProtocol {
             result: [],
             token_usage: mapOpenAIResponsesUsage(res.usage),
             finish_reason: 'compaction',
-            conversation: finalizeOpenAIResponsesConversation([], res.output, options, true),
+            conversation: finalizeOpenAIResponsesConversation(
+                [],
+                res.output,
+                options,
+                true,
+                withoutOpenAIToolState(getConversationMeta(options.conversation)),
+            ),
             ...(options.include_original_response ? { original_response: res } : {}),
         };
     }
@@ -1186,8 +1295,10 @@ export function buildOpenAIResponsesStreamingConversation(
         conversation = updateConversation(conversation, functionCalls);
     }
 
-    // Increment turn counter
-    conversation = incrementConversationTurn(conversation) as ResponseInputItem[];
+    // Increment turn counter, from the turn the stored conversation reached
+    conversation = incrementConversationTurn(
+        withOpenAIConversationMeta(conversation, getConversationMeta(options.conversation)),
+    ) as ResponseInputItem[];
 
     // Apply stripping based on options
     const currentTurn = getConversationMeta(conversation).turnNumber;
@@ -1196,7 +1307,14 @@ export function buildOpenAIResponsesStreamingConversation(
         currentTurn,
         textMaxTokens: options.stripTextMaxTokens,
     };
-    let processedConversation = stripBase64ImagesFromConversation(conversation, stripOptions);
+    // As in finalizeOpenAIResponsesConversation, images stay while the agent works on the latest request.
+    const items = unwrapConversationArray<ResponseInputItem>(conversation) ?? conversation;
+    const activeTurnStart = openAIActiveTurnStart(items);
+    const activeTurn = new Set<unknown>(activeTurnStart >= 0 ? items.slice(activeTurnStart) : []);
+    let processedConversation = stripBase64ImagesFromConversation(conversation, {
+        ...stripOptions,
+        preserveSubtree: (value) => activeTurn.has(value),
+    });
     processedConversation = truncateLargeTextInConversation(processedConversation, stripOptions);
     processedConversation = stripHeartbeatsFromConversation(processedConversation, {
         keepForTurns: options.stripHeartbeatsAfterTurns ?? 1,
@@ -1746,7 +1864,7 @@ export function convertOpenAIFunctionItemsToText(items: ResponseInputItem[]): Re
     });
 }
 
-function getToolDefinitions(tools: ToolDefinition[] | undefined | null): OpenAI.Responses.Tool[] | undefined {
+function getToolDefinitions(tools: ToolDefinition[] | undefined | null): OpenAI.Responses.FunctionTool[] | undefined {
     return tools ? tools.map(getToolDefinition) : undefined;
 }
 function getToolDefinition(toolDef: ToolDefinition): OpenAI.Responses.FunctionTool {
@@ -1789,6 +1907,76 @@ function mergeResponsesPrompt(conversation: unknown, items: ResponseInputItem[],
     return mergeResultSchemaInstructions(history, items ?? [], responsesResultSchemaInstructionText, logger);
 }
 
+/** A conversation with the metadata (turn number, tool state) it carries between turns. */
+function withOpenAIConversationMeta(
+    conversation: ResponseInputItem[],
+    meta: OpenAIConversationMeta,
+): ResponseInputItem[] {
+    return setConversationMeta(conversation, meta) as ResponseInputItem[];
+}
+
+function withoutOpenAIToolState(meta: OpenAIConversationMeta): OpenAIConversationMeta {
+    const { openai_tools: _tools, ...rest } = meta;
+    return rest;
+}
+
+interface TrackedOpenAIToolChanges {
+    conversation: ResponseInputItem[];
+    /** The tools to send and the state to store, when the conversation tracks tool changes. */
+    changes?: OpenAIToolChanges;
+    /** The metadata to store with the conversation after this request. */
+    meta: OpenAIConversationMeta;
+}
+
+/**
+ * Keep `tools` as the conversation first declared them on a model that takes tool changes (see tool-changes.ts).
+ * Elsewhere the tools are sent as requested, and the `additional_tools` items and tool state an earlier model stored
+ * are dropped, since the request declares every tool it offers.
+ */
+function trackOpenAIToolChanges(
+    driver: Pick<OpenAIResponsesContext, 'provider' | 'getPromptCacheSourceModel'>,
+    options: ExecutionOptions,
+    conversation: ResponseInputItem[],
+    requested: OpenAI.Responses.FunctionTool[] | undefined,
+): TrackedOpenAIToolChanges {
+    const meta: OpenAIConversationMeta = getConversationMeta(options.conversation);
+    if (supportsOpenAIToolChanges(driver.getPromptCacheSourceModel(options.model), driver.provider)) {
+        const changes = applyOpenAIToolChanges(conversation, getOpenAIToolState(options.conversation), requested);
+        if (changes) return { conversation: changes.input, changes, meta: { ...meta, openai_tools: changes.state } };
+    }
+    return {
+        conversation: conversation.some(isOpenAIAdditionalToolsItem)
+            ? conversation.filter((item) => !isOpenAIAdditionalToolsItem(item))
+            : conversation,
+        meta: withoutOpenAIToolState(meta),
+    };
+}
+
+function requestFunctionTools(
+    tracked: TrackedOpenAIToolChanges,
+    useTools: boolean,
+    toolDefs: OpenAI.Responses.FunctionTool[] | undefined,
+): OpenAI.Responses.Tool[] {
+    if (tracked.changes) return tracked.changes.tools;
+    return useTools ? (toolDefs ?? []) : [];
+}
+
+function requestToolChoice(
+    tracked: TrackedOpenAIToolChanges,
+    useTools: boolean,
+    toolChoice: OpenAI.Responses.ResponseCreateParams['tool_choice'],
+    imageGeneration: boolean,
+): OpenAI.Responses.ResponseCreateParams['tool_choice'] {
+    if (tracked.changes) {
+        return openAIToolChoiceForAllowed(
+            useTools ? toolChoice : undefined,
+            tracked.changes.allowed,
+            imageGeneration ? [{ type: 'image_generation' }] : [],
+        );
+    }
+    return useTools ? toolChoice : undefined;
+}
+
 function updateConversation(conversation: unknown, items: ResponseInputItem[]): ResponseInputItem[] {
     if (!items) {
         // Unwrap array if wrapped, otherwise treat as array
@@ -1804,22 +1992,47 @@ function updateConversation(conversation: unknown, items: ResponseInputItem[]): 
     return [...convArray, ...items];
 }
 
+/**
+ * The index of the latest request the agent is still working on: the last user message, when the conversation ends
+ * in a tool call. -1 once the model has answered.
+ */
+function openAIActiveTurnStart(items: ResponseInputItem[]): number {
+    const last = items.findLast((item) => item.type !== 'reasoning');
+    if (last?.type !== 'function_call') return -1;
+    return items.findLastIndex((item) => 'role' in item && item.role === 'user');
+}
+
 function finalizeOpenAIResponsesConversation(
     conversation: ResponseInputItem[],
     output: OpenAI.Responses.ResponseOutputItem[],
     options: ExecutionOptions,
     compacted = false,
+    meta: OpenAIConversationMeta = getConversationMeta(options.conversation),
 ): ResponseInputItem[] {
     // The output of an on-demand compaction replaces the conversation as is: its user messages come before the
     // compaction item and must be kept.
-    let completed = compacted
-        ? (output as ResponseInputItem[])
-        : trimOpenAIConversationToCompaction(updateConversation(conversation, output as ResponseInputItem[]));
+    const updated = updateConversation(conversation, output as ResponseInputItem[]);
+    const trimmed = compacted ? (output as ResponseInputItem[]) : trimOpenAIConversationToCompaction(updated);
+    // A new compaction item supersedes the `additional_tools` items before it, so the next request declares its tools
+    // again (the compaction already restarts the cache).
+    const items =
+        trimmed.length === updated.length || compacted
+            ? trimmed
+            : trimmed.filter((i) => !isOpenAIAdditionalToolsItem(i));
+    let completed = withOpenAIConversationMeta(
+        items,
+        trimmed.length === updated.length && !compacted ? meta : withoutOpenAIToolState(meta),
+    );
+    // Images stay while the agent is still working on the latest request, as in the Claude drivers: only the turns
+    // it has answered lose them once the conversation reaches stripImagesAfterTurns.
+    const activeTurnStart = openAIActiveTurnStart(items);
+    const activeTurn = new Set<unknown>(activeTurnStart >= 0 ? items.slice(activeTurnStart) : []);
     completed = incrementConversationTurn(completed) as ResponseInputItem[];
     const currentTurn = getConversationMeta(completed).turnNumber;
     const preserveSubtree = (value: unknown): boolean => {
         if (!value || typeof value !== 'object') return false;
-        if ('type' in value && value.type === 'image_generation_call') return true;
+        if ('type' in value && (value.type === 'image_generation_call' || value.type === 'additional_tools'))
+            return true;
         const encryptedContent = (value as { encrypted_content?: unknown }).encrypted_content;
         return typeof encryptedContent === 'string' && encryptedContent.length > 0;
     };
@@ -1840,7 +2053,10 @@ function finalizeOpenAIResponsesConversation(
             getConversationMeta(completed),
         ) as ResponseInputItem[];
     }
-    let processed = stripBase64ImagesFromConversation(completed, stripOptions);
+    let processed = stripBase64ImagesFromConversation(completed, {
+        ...stripOptions,
+        preserveSubtree: (value) => activeTurn.has(value) || preserveSubtree(value),
+    });
     processed = truncateLargeTextInConversation(processed, {
         ...stripOptions,
         preserveSubtree: (value) =>

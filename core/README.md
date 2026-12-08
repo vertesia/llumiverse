@@ -260,6 +260,9 @@ A test that calls a provider must live in a `*.live.test.ts` file. Live files in
 debugging or slower checks, such as `max-tokens-limit.live.test.ts`, which sends each smoke model a request at its
 documented output limit. To add a live file to CI, add its path to the allow list.
 
+CI runs OpenAI models through Bedrock Mantle and sets no `OPENAI_API_KEY`, so the tests against the OpenAI API run
+only where you set that key.
+
 ```bash
 # Functional tests: no credentials needed
 pnpm exec vitest run --exclude '**/*.live.test.ts'
@@ -302,7 +305,7 @@ Please see [CONTRIBUTING.md](https://github.com/vertesia/llumiverse/blob/main/CO
 
 ## License
 
-Apache 2.0
+Apache License 2.0. See [LICENSE](LICENSE).
 
 ## Coordinated submodule updates
 

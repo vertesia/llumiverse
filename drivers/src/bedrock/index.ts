@@ -54,11 +54,13 @@ import {
     type HttpTimeoutOptions,
     incrementConversationTurn,
     isBedrockApplicationInferenceProfile,
+    isBedrockErgoModel,
     isEmbeddingModel,
     isOpenAIGptVersionGTE,
     type JSONObject,
     LlumiverseError,
     type LlumiverseErrorContext,
+    type Logger,
     type ModelOptions,
     type NovaCanvasOptions,
     type PromptSegment,
@@ -66,6 +68,7 @@ import {
     parseClaudeVersion,
     ReplayedToolNames,
     type StatelessExecutionOptions,
+    setConversationMeta,
     stripBinaryFromConversation,
     stripHeartbeatsFromConversation,
     type TextFallbackOptions,
@@ -114,6 +117,12 @@ import {
     shouldIncludeSchemaInConversePrompt,
     supportsConverseOutputConfig,
 } from './converse.js';
+import {
+    DeepSeekToolCallMarkerFilter,
+    leaksDeepSeekToolCallMarker,
+    stripDeepSeekToolCallMarker,
+    stripDeepSeekToolCallMarkers,
+} from './deepseek-tool-marker.js';
 import { generateBedrockEmbeddings } from './embeddings.js';
 import { formatNovaImageGenerationPayload, NovaImageGenerationTaskType } from './nova-image-payload.js';
 import { forceUploadFile } from './s3.js';
@@ -222,6 +231,29 @@ function hasBedrockReasoningSignature(conversation: ConverseRequest): boolean {
     );
 }
 
+/**
+ * A `preserveSubtree` predicate that keeps the messages of the request the model is still working on, and anything
+ * `also` matches. Those messages run from the last user message that is not a tool result, when the conversation ends
+ * in a tool call; none once the model has answered. As in the Claude drivers, a model in the middle of a tool loop
+ * keeps seeing what its tools returned. The predicate matches the conversation's own message objects, so build it
+ * again after a pass that copies them.
+ */
+function preserveBedrockActiveTurn(
+    conversation: unknown,
+    also: (value: unknown) => boolean = () => false,
+): (value: unknown) => boolean {
+    const messages = (conversation as ConverseRequest).messages ?? [];
+    const last = messages.at(-1);
+    const looping = last?.role === 'assistant' && last.content?.some((block) => 'toolUse' in block);
+    const start = looping
+        ? messages.findLastIndex(
+              (message) => message.role === 'user' && !message.content?.some((block) => 'toolResult' in block),
+          )
+        : -1;
+    const active = new Set<unknown>(start >= 0 ? messages.slice(start) : []);
+    return (value) => active.has(value) || also(value);
+}
+
 function finalizeBedrockConversation(
     conversation: ConverseRequest,
     assistantMessage: Message,
@@ -237,7 +269,10 @@ function finalizeBedrockConversation(
         messages: [replayMessage],
         modelId: conversation.modelId,
     });
-    completed = incrementConversationTurn(completed) as ConverseRequest;
+    // Count from the turn the stored conversation reached: updateConversation drops the metadata.
+    completed = incrementConversationTurn(
+        setConversationMeta(completed, getConversationMeta(options.conversation)),
+    ) as ConverseRequest;
     const currentTurn = getConversationMeta(completed).turnNumber;
 
     // Bedrock signatures hash every prior message. Applying any caller cleanup to a signed
@@ -253,13 +288,16 @@ function finalizeBedrockConversation(
         keepForTurns: options.stripImagesAfterTurns ?? Infinity,
         currentTurn,
         textMaxTokens: options.stripTextMaxTokens,
-        preserveSubtree: isBedrockReasoningBlock,
+        preserveSubtree: preserveBedrockActiveTurn(completed, isBedrockReasoningBlock),
     };
     let processed = stripBinaryFromConversation(completed, stripOptions);
-    processed = truncateLargeTextInConversation(processed, stripOptions);
+    // Serialization copies every message; the passes below return the ones they keep as they are.
+    const preserveSubtree = preserveBedrockActiveTurn(processed, isBedrockReasoningBlock);
+    processed = truncateLargeTextInConversation(processed, { ...stripOptions, preserveSubtree });
     processed = stripHeartbeatsFromConversation(processed, {
         keepForTurns: options.stripHeartbeatsAfterTurns ?? 1,
         currentTurn,
+        preserveSubtree,
     });
     return processed as ConverseRequest;
 }
@@ -347,6 +385,21 @@ function finalizeBedrockNativeBlocks(blocks: Map<number, ContentBlock>): Content
             }
             return [block];
         });
+}
+
+/**
+ * Compatibility exception for DeepSeek on Converse: Bedrock returns the tool call as a toolUse block but leaves the
+ * model's opening tool-call token at the end of the text before it. Removing it keeps the token out of the replayed
+ * conversation, where the model would otherwise see it next to Bedrock's own rendering of the same call. A marker
+ * with no toolUse beside it is a call Bedrock could not parse, so that case is logged.
+ */
+function stripLeakedDeepSeekToolCallMarkers(content: ContentBlock[], model: string, logger: Logger): ContentBlock[] {
+    if (!leaksDeepSeekToolCallMarker(model)) return content;
+    const stripped = stripDeepSeekToolCallMarkers(content);
+    if (stripped !== content && !content.some((block) => block.toolUse)) {
+        logger.warn({ model }, '[Bedrock] DeepSeek wrote a tool-call marker without a parsed tool call');
+    }
+    return stripped;
 }
 
 function withBedrockRuntimeScope<T>(iterable: AsyncIterable<T>, scope: BedrockRuntimeExecutorScope): AsyncIterable<T> {
@@ -1141,7 +1194,11 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             for (const content of result.output.message.content) {
                 // Get text output
                 if (content.text) {
-                    resultText += content.text;
+                    // DeepSeek compatibility exception: see stripLeakedDeepSeekToolCallMarkers.
+                    resultText +=
+                        options && leaksDeepSeekToolCallMarker(options.model)
+                            ? stripDeepSeekToolCallMarker(content.text)
+                            : content.text;
                 } else if (content.reasoningContent) {
                     // Encrypted redactedContent belongs only in native conversation replay, never visible output.
                     // Extract reasoning content if include_thoughts is true, or if it's a
@@ -1186,6 +1243,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         options?: ExecutionOptions,
         streamingToolBlocks?: Map<number, { id: string; name: string }>,
         requestId?: string,
+        markerFilter?: DeepSeekToolCallMarkerFilter,
     ): CompletionChunkObject {
         let output: string = '';
         let reasoning: string = '';
@@ -1226,7 +1284,9 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                     tool_use = [{ id: toolBlock.id, tool_name: '', tool_input: delta.toolUse.input }];
                 }
             } else if (delta?.text) {
-                output = delta.text;
+                output = markerFilter
+                    ? markerFilter.push(result.contentBlockDelta.contentBlockIndex ?? -1, delta.text)
+                    : delta.text;
             } else if (delta?.reasoningContent && shouldIncludeThoughts) {
                 if (delta.reasoningContent.text) {
                     reasoning = delta.reasoningContent.text;
@@ -1250,6 +1310,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             // Clean up tool block tracking entry
             const blockIndex = result.contentBlockStop.contentBlockIndex ?? -1;
             streamingToolBlocks?.delete(blockIndex);
+            if (markerFilter) output = markerFilter.stop(blockIndex);
             // Add minimal spacing for reasoning blocks if not already present
             if (reasoning && !reasoning.endsWith('\n\n') && shouldIncludeThoughts) {
                 reasoning += '\n\n';
@@ -1258,6 +1319,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
 
         if (result.messageStop) {
             stop_reason = result.messageStop.stopReason ?? '';
+            if (markerFilter) output += markerFilter.flush();
             if (options?.model.toLowerCase().includes('claude')) {
                 logClaudeTruncation(this.logger, stop_reason, { provider: this.provider, model: options.model });
             }
@@ -1471,8 +1533,10 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         };
         conversation = updateConversation(conversation, assistantMessage);
 
-        // Increment turn counter
-        conversation = incrementConversationTurn(conversation) as ConverseRequest;
+        // Increment turn counter, from the turn the stored conversation reached
+        conversation = incrementConversationTurn(
+            setConversationMeta(conversation, getConversationMeta(options.conversation)),
+        ) as ConverseRequest;
 
         // Apply stripping based on options
         const currentTurn = getConversationMeta(conversation).turnNumber;
@@ -1480,12 +1544,19 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             keepForTurns: options.stripImagesAfterTurns ?? Infinity,
             currentTurn,
             textMaxTokens: options.stripTextMaxTokens,
+            // The latest request keeps its images, text and heartbeats while the model works on it.
+            preserveSubtree: preserveBedrockActiveTurn(conversation),
         };
         let processedConversation = stripBinaryFromConversation(conversation, stripOptions);
-        processedConversation = truncateLargeTextInConversation(processedConversation, stripOptions);
+        const preserveSubtree = preserveBedrockActiveTurn(processedConversation);
+        processedConversation = truncateLargeTextInConversation(processedConversation, {
+            ...stripOptions,
+            preserveSubtree,
+        });
         processedConversation = stripHeartbeatsFromConversation(processedConversation, {
             keepForTurns: options.stripHeartbeatsAfterTurns ?? 1,
             currentTurn,
+            preserveSubtree,
         });
 
         return processedConversation as ConverseRequest;
@@ -1531,7 +1602,11 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             executorScope.close();
         }
 
-        const assistantMsg = res.output?.message ?? { content: [], role: 'assistant' };
+        const responseMsg = res.output?.message ?? { content: [], role: 'assistant' };
+        const assistantMsg = {
+            ...responseMsg,
+            content: stripLeakedDeepSeekToolCallMarkers(responseMsg.content ?? [], options.model, this.logger),
+        };
         const processedConversation = finalizeBedrockConversation(conversation, assistantMsg, options);
 
         let tool_use: ToolUse<unknown>[] | undefined;
@@ -1702,6 +1777,10 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
 
                 const streamingToolBlocks = new Map<number, { id: string; name: string }>();
                 const nativeBlocks = new Map<number, ContentBlock>();
+                // DeepSeek compatibility exception: see stripLeakedDeepSeekToolCallMarkers.
+                const markerFilter = leaksDeepSeekToolCallMarker(options.model)
+                    ? new DeepSeekToolCallMarkerFilter()
+                    : undefined;
                 const transformedStream = transformAsyncIterator(stream, (streamSegment: ConverseStreamOutput) => {
                     collectBedrockNativeStreamBlock(nativeBlocks, streamSegment);
                     return this.getExtractedStream(
@@ -1710,6 +1789,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                         options,
                         streamingToolBlocks,
                         res.$metadata?.requestId,
+                        markerFilter,
                     );
                 });
                 const scoped = withBedrockRuntimeScope(transformedStream, executorScope);
@@ -1717,7 +1797,14 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                     finalizeConversation: () =>
                         finalizeBedrockConversation(
                             conversation,
-                            { role: 'assistant', content: finalizeBedrockNativeBlocks(nativeBlocks) },
+                            {
+                                role: 'assistant',
+                                content: stripLeakedDeepSeekToolCallMarkers(
+                                    finalizeBedrockNativeBlocks(nativeBlocks),
+                                    options.model,
+                                    this.logger,
+                                ),
+                            },
                             options,
                         ),
                 });
@@ -1779,7 +1866,18 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             : undefined;
         const hasSamplingRestriction = claudeThinking.hasSamplingRestriction;
 
-        if (options.model.includes('amazon')) {
+        if (isBedrockErgoModel(options.model)) {
+            // Ergo uses native structured output (outputConfig), never JSON prefill. AWS documents effort only for
+            // its OpenAI-compatible APIs. Verified live: Converse validates `reasoning.effort` (as for GPT and Grok)
+            // and ignores `reasoning_effort` and `reasoningConfig`. Omission keeps the provider default.
+            // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0-coding-tools.html
+            const effort = resolveOpenAIEffort(
+                options.model_options as BedrockConverseOptions | undefined,
+                this.logger,
+                options.model,
+            );
+            additionalField = { ...(effort !== undefined && { reasoning: { effort } }) };
+        } else if (options.model.includes('amazon')) {
             supportsJSONPrefill = novaEffort === undefined || novaEffort === 'none';
             //Titan models also exists but does not support any additional options
             if (options.model.includes('nova')) {
