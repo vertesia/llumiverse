@@ -595,6 +595,32 @@ describe('Nano Banana 3 image options', () => {
         },
     );
 
+    // Metadata defaults describe what the provider does when the option is omitted (measured 2026-12-09).
+    const optionDefault = (model: string, name: string) =>
+        getVertexAiOptions(`publishers/google/models/${model}`).options.find((item) => item.name === name)?.default;
+
+    it.each([
+        'gemini-nano-banana-2.1',
+        'gemini-nano-banana-3',
+        'gemini-nano-banana-4',
+        'gemini-3-pro-image',
+        'gemini-3.1-flash-image',
+        'gemini-3.1-flash-lite-image',
+        'gemini-4-flash-image',
+    ])('names no default where %s decides for itself', (model) => {
+        // Thought summaries, aspect ratio and output format vary by model and prompt when omitted.
+        for (const name of ['include_thoughts', 'image_aspect_ratio', 'output_mime_type']) {
+            expect(optionDefault(model, name)).toBeUndefined();
+        }
+        expect(optionDefault(model, 'image_size')).toBe('1K');
+    });
+
+    it('keeps the square PNG defaults of Gemini 2.5 Flash Image and the text model thinking default', () => {
+        expect(optionDefault('gemini-2.5-flash-image', 'image_aspect_ratio')).toBe('1:1');
+        expect(optionDefault('gemini-2.5-flash-image', 'output_mime_type')).toBe('image/png');
+        expect(optionDefault('gemini-3.1-pro-preview', 'include_thoughts')).toBe(true);
+    });
+
     it('accepts every offered value in the options schema', () => {
         for (const name of ['image_size', 'image_aspect_ratio', 'image_background', 'image_task']) {
             for (const value of enumValues('gemini-nano-banana-3', name) ?? []) {

@@ -470,12 +470,13 @@ function getGeminiEffortOptions(model: string): Record<string, string> {
     return { Minimal: 'minimal', Low: 'low', Medium: 'medium', High: 'high' };
 }
 
-function getGeminiThinkingOptionItems(model: string): ModelOptionInfoItem[] {
+function getGeminiThinkingOptionItems(model: string, isImageModel = false): ModelOptionInfoItem[] {
     return [
         {
             name: 'include_thoughts',
             type: OptionType.boolean,
-            default: true,
+            // Image models have no single default: left unset, some return thought summaries and others do not.
+            ...(!isImageModel && { default: true }),
             description: "Include the model's reasoning process in the response",
         },
         {
@@ -582,8 +583,9 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
                             '8:1': '8:1',
                         }),
                     },
-                    // Nano Banana 3 picks the ratio from the prompt, or keeps the input ratio on edits.
-                    ...(!isNanoBanana3OrLater && { default: '1:1' }),
+                    // Gemini 2.5 Flash Image generates square images. Later models pick the ratio from the prompt,
+                    // or keep the input ratio on edits.
+                    ...(!isGemini3OrLater && { default: '1:1' }),
                     description: 'Aspect ratio of the generated images',
                 },
                 {
@@ -677,7 +679,8 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
                 PNG: 'image/png',
                 JPEG: 'image/jpeg',
             },
-            default: 'image/png',
+            // Later models differ: Nano Banana 3 and Gemini 3.1 Flash-Lite Image return JPEG when this is unset.
+            ...(!isGemini3OrLater && { default: 'image/png' }),
             description: 'MIME type of the generated image',
             refresh: true,
         });
@@ -695,7 +698,7 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
         }
 
         // Thinking options: 3.0+ (same as non-image counterparts)
-        const thinkingOptions = isGemini3OrLater ? getGeminiThinkingOptionItems(model) : [];
+        const thinkingOptions = isGemini3OrLater ? getGeminiThinkingOptionItems(model, true) : [];
 
         return {
             _option_id: 'vertexai-gemini',
