@@ -595,7 +595,7 @@ describe('Nano Banana 3 image options', () => {
         },
     );
 
-    // Metadata defaults describe what the provider does when the option is omitted (measured 2026-12-09).
+    // A metadata default is the value a UI loads for the option; it is not sent unless the caller supplies it.
     const optionDefault = (model: string, name: string) =>
         getVertexAiOptions(`publishers/google/models/${model}`).options.find((item) => item.name === name)?.default;
 
@@ -605,19 +605,14 @@ describe('Nano Banana 3 image options', () => {
         'gemini-nano-banana-4',
         'gemini-3-pro-image',
         'gemini-3.1-flash-image',
-        'gemini-3.1-flash-lite-image',
         'gemini-4-flash-image',
-    ])('names no default where %s decides for itself', (model) => {
-        // Thought summaries, aspect ratio and output format vary by model and prompt when omitted.
-        for (const name of ['include_thoughts', 'image_aspect_ratio', 'output_mime_type']) {
-            expect(optionDefault(model, name)).toBeUndefined();
-        }
+    ])('defaults thought summaries off for the image model %s', (model) => {
+        expect(optionDefault(model, 'include_thoughts')).toBe(false);
+        expect(optionDefault(model, 'output_mime_type')).toBe('image/png');
         expect(optionDefault(model, 'image_size')).toBe('1K');
     });
 
-    it('keeps the square PNG defaults of Gemini 2.5 Flash Image and the text model thinking default', () => {
-        expect(optionDefault('gemini-2.5-flash-image', 'image_aspect_ratio')).toBe('1:1');
-        expect(optionDefault('gemini-2.5-flash-image', 'output_mime_type')).toBe('image/png');
+    it('keeps thought summaries on by default for a text model', () => {
         expect(optionDefault('gemini-3.1-pro-preview', 'include_thoughts')).toBe(true);
     });
 

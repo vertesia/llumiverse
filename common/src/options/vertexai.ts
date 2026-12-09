@@ -475,8 +475,8 @@ function getGeminiThinkingOptionItems(model: string, isImageModel = false): Mode
         {
             name: 'include_thoughts',
             type: OptionType.boolean,
-            // Image models have no single default: left unset, some return thought summaries and others do not.
-            ...(!isImageModel && { default: true }),
+            // Off for image models: with thoughts on, some also return a draft image that duplicates the result.
+            default: !isImageModel,
             description: "Include the model's reasoning process in the response",
         },
         {
@@ -583,9 +583,8 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
                             '8:1': '8:1',
                         }),
                     },
-                    // Gemini 2.5 Flash Image generates square images. Later models pick the ratio from the prompt,
-                    // or keep the input ratio on edits.
-                    ...(!isGemini3OrLater && { default: '1:1' }),
+                    // Nano Banana 3 picks the ratio from the prompt, or keeps the input ratio on edits.
+                    ...(!isNanoBanana3OrLater && { default: '1:1' }),
                     description: 'Aspect ratio of the generated images',
                 },
                 {
@@ -679,8 +678,7 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
                 PNG: 'image/png',
                 JPEG: 'image/jpeg',
             },
-            // Later models differ: Nano Banana 3 and Gemini 3.1 Flash-Lite Image return JPEG when this is unset.
-            ...(!isGemini3OrLater && { default: 'image/png' }),
+            default: 'image/png',
             description: 'MIME type of the generated image',
             refresh: true,
         });
