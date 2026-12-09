@@ -684,6 +684,59 @@ describe('Nano Banana image requests', () => {
         });
     });
 
+    it.each([false, true])(
+        'writes images to Cloud Storage and returns their URIs (streaming=%s)',
+        async (streaming) => {
+            const candidates = [
+                {
+                    content: {
+                        role: 'model',
+                        parts: [
+                            { text: 'Here it is.' },
+                            { fileData: { mimeType: 'image/png', fileUri: 'gs://out/prefix/image_1.png' } },
+                        ],
+                    },
+                    finishReason: FinishReason.STOP,
+                },
+            ];
+            const usageMetadata = { promptTokenCount: 5, candidatesTokenCount: 10, totalTokenCount: 15 };
+            const request = vi.fn();
+            const driver = makeDriver({
+                generateContent: async (payload: unknown) => {
+                    request(payload);
+                    return { candidates, usageMetadata };
+                },
+                generateContentStream: async (payload: unknown) => {
+                    request(payload);
+                    return (async function* () {
+                        yield { candidates, usageMetadata };
+                    })();
+                },
+            });
+            const model = new GeminiModelDefinition('gemini-nano-banana-3');
+            const prompt = { contents: [{ role: 'user', parts: [{ text: 'Draw a banana.' }] }] };
+            const options: ExecutionOptions = {
+                model: 'publishers/google/models/gemini-nano-banana-3',
+                model_options: { _option_id: 'vertexai-gemini', image_output_uri_prefix: 'gs://out/prefix/' },
+            };
+            let results: unknown[] = [];
+            if (streaming) {
+                const stream = await model.requestTextCompletionStream(driver, prompt, options);
+                for await (const chunk of stream) results = results.concat(chunk.result ?? []);
+            } else {
+                results = (await model.requestTextCompletion(driver, prompt, options)).result;
+            }
+            expect(request.mock.calls[0][0].config.generationOutputConfig).toEqual({
+                outputUriPrefix: 'gs://out/prefix/',
+            });
+            expect(results).toEqual([
+                { type: 'text', value: 'Here it is.' },
+                { type: 'image', value: 'gs://out/prefix/image_1.png' },
+            ]);
+            expect(nanoBanana3Config({})).not.toHaveProperty('generationOutputConfig');
+        },
+    );
+
     it('sends custom dimensions as the image size and leaves the aspect ratio to the provider', () => {
         expect(
             nanoBanana3Config({ image_width: 1536, image_height: 768, image_aspect_ratio: '16:9' })?.imageConfig,
@@ -758,6 +811,26 @@ describe('Nano Banana image requests', () => {
                     ],
                 },
                 { role: 'user', parts: [{ text: 'Replace the masked area with a lamp.' }] },
+            ]);
+        });
+
+        it('keeps the mask in the current turn when earlier turns are part of the prompt', async () => {
+            const prompt = await createPrompt('gemini-nano-banana-3', [
+                { role: PromptRole.user, content: 'Draw a room.', files: [image('reference.png')] },
+                { role: PromptRole.assistant, content: 'Done.' },
+                { role: PromptRole.user, content: 'Now change this area.' },
+                { role: PromptRole.mask, content: '', files: [image('mask.png')] },
+            ]);
+            expect(prompt.contents).toEqual([
+                { role: 'user', parts: [{ text: 'Draw a room.' }, { fileData: fileData('reference.png') }] },
+                { role: 'model', parts: [{ text: 'Done.' }] },
+                {
+                    role: 'user',
+                    parts: [
+                        { text: 'Now change this area.' },
+                        { fileData: fileData('mask.png'), imageMetadata: { referenceType: 'MASK' } },
+                    ],
+                },
             ]);
         });
 

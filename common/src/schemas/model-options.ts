@@ -629,6 +629,14 @@ export const VertexAIGeminiOptionsSchema = z
             .optional(),
         image_background: z.enum(['AUTO', 'OPAQUE', 'TRANSPARENT']).optional(),
         image_task: z.enum(['UPSCALE', 'SVG_LAYERING']).optional(),
+        image_output_uri_prefix: z
+            .string()
+            .meta({
+                description:
+                    'Cloud Storage prefix (gs://bucket/prefix/) that generated images are written to. ' +
+                    'Image results then hold the gs:// object URI instead of inline data.',
+            })
+            .optional(),
         person_generation: z.enum(['ALLOW_ALL', 'ALLOW_ADULT', 'ALLOW_NONE']).optional(),
         prominent_people: z
             .enum(['PROMINENT_PEOPLE_UNSPECIFIED', 'ALLOW_PROMINENT_PEOPLE', 'BLOCK_PROMINENT_PEOPLE'])

@@ -3266,6 +3266,10 @@
                         "SVG_LAYERING"
                     ]
                 },
+                "image_output_uri_prefix": {
+                    "type": "string",
+                    "description": "Cloud Storage prefix (gs://bucket/prefix/) that generated images are written to. Image results then hold the gs:// object URI instead of inline data."
+                },
                 "person_generation": {
                     "type": "string",
                     "enum": [

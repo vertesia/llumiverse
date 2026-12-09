@@ -414,6 +414,9 @@ export function getGeminiPayload(
             outputMimeType: model_options?.output_mime_type,
             outputCompressionQuality: model_options?.output_compression_quality,
         },
+        ...(model_options?.image_output_uri_prefix !== undefined && {
+            generationOutputConfig: { outputUriPrefix: model_options.image_output_uri_prefix },
+        }),
     };
 
     // Restrict only our generated candidate count; explicit sampling options pass through for provider validation.
@@ -487,6 +490,9 @@ function extractCompletionResults(content: Content, includeThoughts = true): Com
                     type: 'image',
                     value: imageUrl,
                 });
+            } else if (part.fileData?.fileUri && part.fileData.mimeType?.startsWith('image/')) {
+                // Images written to Cloud Storage (`generationOutputConfig`) come back as an object URI.
+                results.push({ type: 'image', value: part.fileData.fileUri });
             }
         }
     }
@@ -1278,9 +1284,10 @@ export class GeminiModelDefinition implements ModelDefinition<GenerateContentPro
 
         if (maskParts.length > 0) {
             const isImage = (part: Part) => (part.inlineData ?? part.fileData)?.mimeType?.startsWith('image/');
-            const userTurns = contents.filter(
-                (content) => content.role === 'user' && !content.parts?.[0]?.functionResponse,
-            );
+            // Only the user turns after the last model turn: earlier ones are history carried in the prompt.
+            const userTurns = contents
+                .slice(contents.findLastIndex((content) => content.role === 'model') + 1)
+                .filter((content) => !content.parts?.[0]?.functionResponse);
             // The mask joins the turn that holds the image; without one, the image to edit is in the conversation.
             const turn = userTurns.findLast((content) => content.parts?.some(isImage)) ?? userTurns.at(-1);
             if (turn?.parts) {

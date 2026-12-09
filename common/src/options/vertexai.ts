@@ -638,7 +638,7 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
                     name: 'image_width',
                     description:
                         'Custom output width in pixels, set together with the height. The area ranges from about ' +
-                        '512x512 to 2048x2048 and the aspect ratio from 1:8 to 8:1. Not combined with a size or aspect ratio',
+                        '512x512 to 2048x2048 and the aspect ratio from 1:8 to 8:1. Not combined with a size or ratio',
                 },
                 {
                     ...customDimension,
