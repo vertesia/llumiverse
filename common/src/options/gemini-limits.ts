@@ -1,4 +1,4 @@
-import { isGeminiModelVersionGte, isGeminiOmniVersionGte } from './version-parsing.js';
+import { isGeminiModelVersionGte, isGeminiOmniVersionGte, isNanoBananaVersionGte } from './version-parsing.js';
 
 interface GeminiModelLimits {
     context_window?: number;
@@ -15,6 +15,10 @@ export function getGeminiModelLimits(model: string): GeminiModelLimits {
     if (isGeminiOmniVersionGte(name, 1, 2)) return { context_window: 131_072, max_output_tokens: 260_640 };
     // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/omni-1-1-flash
     if (name.includes('gemini-omni-')) return { context_window: 131_072, max_output_tokens: 57_920 };
+    // https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-3
+    if (isNanoBananaVersionGte(name, 3, 0)) {
+        return { context_window: 131_072, max_output_tokens: 65_536 };
+    }
     // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-2-1
     if (name.includes('gemini-nano-banana')) return { context_window: 131_072, max_output_tokens: 32_768 };
     // Dedicated image families have smaller windows than chat models; order the narrower variants first.

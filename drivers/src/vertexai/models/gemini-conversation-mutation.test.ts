@@ -14,7 +14,13 @@
  */
 
 import { FinishReason } from '@google/genai';
-import { type DataSource, type ExecutionOptions, PromptRole, type PromptSegment } from '@llumiverse/core';
+import {
+    type DataSource,
+    type ExecutionOptions,
+    PromptRole,
+    type PromptSegment,
+    type VertexAIGeminiOptions,
+} from '@llumiverse/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { GenerateContentPrompt, VertexAIDriver } from '../index.js';
 import {
@@ -623,7 +629,7 @@ describe('GeminiModelDefinition - no conversation mutation', () => {
 });
 
 describe('Nano Banana image requests', () => {
-    it.each(['gemini-nano-banana-2.1', 'gemini-nano-banana-3.0'])(
+    it.each(['gemini-nano-banana-2.1', 'gemini-nano-banana-3'])(
         'uses image configuration without sampling for %s',
         (model) => {
             const payload = getGeminiPayload(
@@ -653,6 +659,232 @@ describe('Nano Banana image requests', () => {
             }
         },
     );
+
+    const nanoBanana3Config = (model_options: Partial<VertexAIGeminiOptions>) =>
+        getGeminiPayload(
+            { model: 'gemini-nano-banana-3', model_options: { _option_id: 'vertexai-gemini', ...model_options } },
+            { contents: [{ role: 'user', parts: [{ text: 'Draw a banana.' }] }] },
+        ).config;
+
+    it('sends Nano Banana 3 size, background and task', () => {
+        expect(
+            nanoBanana3Config({ image_size: '8K', image_aspect_ratio: '8:1', image_background: 'TRANSPARENT' }),
+        ).toMatchObject({
+            responseModalities: ['TEXT', 'IMAGE'],
+            imageConfig: { imageSize: '8K', aspectRatio: '8:1', background: 'TRANSPARENT' },
+        });
+        expect(nanoBanana3Config({ image_task: 'SVG_LAYERING' })).toMatchObject({
+            responseModalities: ['TEXT', 'IMAGE'],
+            imageConfig: { task: 'SVG_LAYERING' },
+        });
+        expect(nanoBanana3Config({ image_task: 'UPSCALE', image_size: '4K' })).toMatchObject({
+            responseModalities: ['TEXT', 'IMAGE'],
+            imageConfig: { task: 'UPSCALE', imageSize: '4K' },
+        });
+    });
+
+    it.each([false, true])(
+        'writes images to Cloud Storage and returns their URIs (streaming=%s)',
+        async (streaming) => {
+            const candidates = [
+                {
+                    content: {
+                        role: 'model',
+                        parts: [
+                            // Interim thinking images, inline or stored, are not part of the answer.
+                            { text: 'Planning the layout.', thought: true },
+                            { inlineData: { mimeType: 'image/png', data: 'aW50ZXJpbQ==' }, thought: true },
+                            {
+                                fileData: { mimeType: 'image/png', fileUri: 'gs://out/prefix/thoughtimage_1.png' },
+                                thought: true,
+                            },
+                            { text: 'Here it is.' },
+                            { fileData: { mimeType: 'image/png', fileUri: 'gs://out/prefix/image_1.png' } },
+                        ],
+                    },
+                    finishReason: FinishReason.STOP,
+                },
+            ];
+            const usageMetadata = { promptTokenCount: 5, candidatesTokenCount: 10, totalTokenCount: 15 };
+            const request = vi.fn();
+            const driver = makeDriver({
+                generateContent: async (payload: unknown) => {
+                    request(payload);
+                    return { candidates, usageMetadata };
+                },
+                generateContentStream: async (payload: unknown) => {
+                    request(payload);
+                    return (async function* () {
+                        yield { candidates, usageMetadata };
+                    })();
+                },
+            });
+            const model = new GeminiModelDefinition('gemini-nano-banana-3');
+            const prompt = { contents: [{ role: 'user', parts: [{ text: 'Draw a banana.' }] }] };
+            const options: ExecutionOptions = {
+                model: 'publishers/google/models/gemini-nano-banana-3',
+                output_storage_uri: 'gs://out/prefix/',
+            };
+            let results: unknown[] = [];
+            if (streaming) {
+                const stream = await model.requestTextCompletionStream(driver, prompt, options);
+                for await (const chunk of stream) results = results.concat(chunk.result ?? []);
+            } else {
+                results = (await model.requestTextCompletion(driver, prompt, options)).result;
+            }
+            expect(request.mock.calls[0][0].config.generationOutputConfig).toEqual({
+                outputUriPrefix: 'gs://out/prefix/',
+            });
+            expect(results).toEqual([
+                { type: 'thoughts', value: 'Planning the layout.' },
+                { type: 'text', value: 'Here it is.' },
+                { type: 'image', value: 'gs://out/prefix/image_1.png' },
+            ]);
+            // Without a storage prefix images stay inline, and a text model never gets one.
+            expect(nanoBanana3Config({})).not.toHaveProperty('generationOutputConfig');
+            const textPayload = getGeminiPayload(
+                { model: 'gemini-3.5-flash', output_storage_uri: 'gs://out/prefix/' },
+                prompt,
+            );
+            expect(textPayload.config).not.toHaveProperty('generationOutputConfig');
+        },
+    );
+
+    it('sends custom dimensions as the image size and leaves the aspect ratio to the provider', () => {
+        expect(
+            nanoBanana3Config({ image_width: 1536, image_height: 768, image_aspect_ratio: '16:9' })?.imageConfig,
+        ).toMatchObject({ imageSize: '1536x768', aspectRatio: '16:9' });
+        expect(() => nanoBanana3Config({ image_width: 1536 })).toThrow('must be set together');
+        expect(() => nanoBanana3Config({ image_height: 768 })).toThrow('must be set together');
+        expect(() => nanoBanana3Config({ image_width: 1536, image_height: 768, image_size: '2K' })).toThrow(
+            'cannot be combined',
+        );
+    });
+
+    it('ignores unpaired image dimensions on a model that sends no image configuration', () => {
+        const payload = getGeminiPayload(
+            { model: 'gemini-3.5-flash', model_options: { _option_id: 'vertexai-gemini', image_width: 1536 } },
+            { contents: [{ role: 'user', parts: [{ text: 'Hello.' }] }] },
+        );
+        expect(payload.config?.imageConfig).toBeUndefined();
+    });
+
+    describe('binary mask editing', () => {
+        const image = (name: string): DataSource => ({
+            name,
+            mime_type: 'image/png',
+            getURI: vi.fn().mockResolvedValue(`gs://test-bucket/${name}`),
+            getURL: vi.fn(),
+            getStream: vi.fn(),
+        });
+        const createPrompt = (model: string, segments: PromptSegment[]) =>
+            new GeminiModelDefinition(model).createPrompt({} as VertexAIDriver, segments, {
+                model: `publishers/google/models/${model}`,
+            });
+        const fileData = (name: string) => ({ fileUri: `gs://test-bucket/${name}`, mimeType: 'image/png' });
+
+        it.each([
+            ['gemini-nano-banana-3', false],
+            ['gemini-nano-banana-3', true],
+            ['gemini-nano-banana-3.5', false],
+            ['gemini-nano-banana-4', false],
+        ])('tags the mask and the first image of the user turn for %s (mask first: %s)', async (model, first) => {
+            const user = {
+                role: PromptRole.user,
+                content: 'Replace the masked area with a lamp.',
+                files: [image('room.png'), image('lamp.png')],
+            };
+            const mask = { role: PromptRole.mask, content: '', files: [image('mask.png')] };
+            const prompt = await createPrompt(model, first ? [mask, user] : [user, mask]);
+            expect(prompt.contents).toEqual([
+                {
+                    role: 'user',
+                    parts: [
+                        { text: 'Replace the masked area with a lamp.' },
+                        { fileData: fileData('room.png'), imageMetadata: { referenceType: 'BASE_IMAGE' } },
+                        { fileData: fileData('lamp.png') },
+                        { fileData: fileData('mask.png'), imageMetadata: { referenceType: 'MASK' } },
+                    ],
+                },
+            ]);
+        });
+
+        it('attaches the mask to the turn that holds the image, not a later text turn', async () => {
+            const prompt = await createPrompt('gemini-nano-banana-3', [
+                { role: PromptRole.user, content: '', files: [image('room.png')] },
+                { role: PromptRole.user, content: 'Replace the masked area with a lamp.' },
+                { role: PromptRole.mask, content: '', files: [image('mask.png')] },
+            ]);
+            expect(prompt.contents).toEqual([
+                {
+                    role: 'user',
+                    parts: [
+                        { fileData: fileData('room.png'), imageMetadata: { referenceType: 'BASE_IMAGE' } },
+                        { fileData: fileData('mask.png'), imageMetadata: { referenceType: 'MASK' } },
+                    ],
+                },
+                { role: 'user', parts: [{ text: 'Replace the masked area with a lamp.' }] },
+            ]);
+        });
+
+        it('keeps the mask in the current turn when earlier turns are part of the prompt', async () => {
+            const prompt = await createPrompt('gemini-nano-banana-3', [
+                { role: PromptRole.user, content: 'Draw a room.', files: [image('reference.png')] },
+                { role: PromptRole.assistant, content: 'Done.' },
+                { role: PromptRole.user, content: 'Now change this area.' },
+                { role: PromptRole.mask, content: '', files: [image('mask.png')] },
+            ]);
+            expect(prompt.contents).toEqual([
+                { role: 'user', parts: [{ text: 'Draw a room.' }, { fileData: fileData('reference.png') }] },
+                { role: 'model', parts: [{ text: 'Done.' }] },
+                {
+                    role: 'user',
+                    parts: [
+                        { text: 'Now change this area.' },
+                        { fileData: fileData('mask.png'), imageMetadata: { referenceType: 'MASK' } },
+                    ],
+                },
+            ]);
+        });
+
+        it('sends a mask on its own when the image to edit is in the conversation', async () => {
+            const prompt = await createPrompt('gemini-nano-banana-3', [
+                { role: PromptRole.mask, content: 'Replace this area.', files: [image('mask.png')] },
+            ]);
+            expect(prompt.contents).toEqual([
+                {
+                    role: 'user',
+                    parts: [
+                        { text: 'Replace this area.' },
+                        { fileData: fileData('mask.png'), imageMetadata: { referenceType: 'MASK' } },
+                    ],
+                },
+            ]);
+        });
+
+        it('tags no base image when the mask segment has no file', async () => {
+            const prompt = await createPrompt('gemini-nano-banana-3', [
+                { role: PromptRole.user, content: 'Edit.', files: [image('room.png')] },
+                { role: PromptRole.mask, content: 'note' },
+            ]);
+            expect(prompt.contents[0].parts).toEqual([
+                { text: 'Edit.' },
+                { fileData: fileData('room.png') },
+                { text: 'note' },
+            ]);
+        });
+
+        it('leaves mask segments untagged for models without mask editing', async () => {
+            const prompt = await createPrompt('gemini-nano-banana-2.1', [
+                { role: PromptRole.user, content: 'Edit.', files: [image('room.png')] },
+                { role: PromptRole.mask, content: '', files: [image('mask.png')] },
+            ]);
+            expect(prompt.contents).toEqual([
+                { role: 'user', parts: [{ text: 'Edit.' }, { fileData: fileData('room.png') }] },
+                { role: 'user', parts: [{ fileData: fileData('mask.png') }] },
+            ]);
+        });
+    });
 
     it.each([false, true])('routes image requests globally (streaming=%s)', async (streaming) => {
         const driver = makeDriver({ generateContent: async () => mockNonStreamingResponse });
