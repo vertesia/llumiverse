@@ -742,6 +742,8 @@ export interface ExecutionOptions extends ExecutionOptionsBase {
     /**
      * Provider output prefix for generated media. This is prepared internally and is intentionally
      * absent from StatelessExecutionOptions so API callers cannot select an arbitrary bucket.
+     * Gemini Omni video requires it. Gemini image models write their images under it when it is set, and
+     * return them inline when it is not.
      */
     output_storage_uri?: string;
     /** Runtime-only sink. Must consume the complete file and return a durable object URI before resolving. */

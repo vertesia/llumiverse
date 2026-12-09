@@ -414,8 +414,9 @@ export function getGeminiPayload(
             outputMimeType: model_options?.output_mime_type,
             outputCompressionQuality: model_options?.output_compression_quality,
         },
-        ...(model_options?.image_output_uri_prefix !== undefined && {
-            generationOutputConfig: { outputUriPrefix: model_options.image_output_uri_prefix },
+        // The host's storage prefix, never a caller option: the provider writes with the request's credentials.
+        ...(options.output_storage_uri !== undefined && {
+            generationOutputConfig: { outputUriPrefix: options.output_storage_uri },
         }),
     };
 
@@ -480,6 +481,8 @@ function extractCompletionResults(content: Content, includeThoughts = true): Com
                 } else {
                     results.push({ type: 'text', value: part.text });
                 }
+            } else if (part.thought) {
+                // Interim images a model draws while thinking (Gemini 3 Pro Image) are not part of the answer.
             } else if (part.inlineData) {
                 if (part.inlineData.mimeType?.startsWith('audio/'))
                     throw new Error('Audio output requires a file speech model');
@@ -491,7 +494,7 @@ function extractCompletionResults(content: Content, includeThoughts = true): Com
                     value: imageUrl,
                 });
             } else if (part.fileData?.fileUri && part.fileData.mimeType?.startsWith('image/')) {
-                // Images written to Cloud Storage (`generationOutputConfig`) come back as an object URI.
+                // Images written under `output_storage_uri` come back as an object URI.
                 results.push({ type: 'image', value: part.fileData.fileUri });
             }
         }

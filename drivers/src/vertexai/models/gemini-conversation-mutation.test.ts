@@ -692,6 +692,13 @@ describe('Nano Banana image requests', () => {
                     content: {
                         role: 'model',
                         parts: [
+                            // Interim thinking images, inline or stored, are not part of the answer.
+                            { text: 'Planning the layout.', thought: true },
+                            { inlineData: { mimeType: 'image/png', data: 'aW50ZXJpbQ==' }, thought: true },
+                            {
+                                fileData: { mimeType: 'image/png', fileUri: 'gs://out/prefix/thoughtimage_1.png' },
+                                thought: true,
+                            },
                             { text: 'Here it is.' },
                             { fileData: { mimeType: 'image/png', fileUri: 'gs://out/prefix/image_1.png' } },
                         ],
@@ -717,7 +724,7 @@ describe('Nano Banana image requests', () => {
             const prompt = { contents: [{ role: 'user', parts: [{ text: 'Draw a banana.' }] }] };
             const options: ExecutionOptions = {
                 model: 'publishers/google/models/gemini-nano-banana-3',
-                model_options: { _option_id: 'vertexai-gemini', image_output_uri_prefix: 'gs://out/prefix/' },
+                output_storage_uri: 'gs://out/prefix/',
             };
             let results: unknown[] = [];
             if (streaming) {
@@ -730,10 +737,17 @@ describe('Nano Banana image requests', () => {
                 outputUriPrefix: 'gs://out/prefix/',
             });
             expect(results).toEqual([
+                { type: 'thoughts', value: 'Planning the layout.' },
                 { type: 'text', value: 'Here it is.' },
                 { type: 'image', value: 'gs://out/prefix/image_1.png' },
             ]);
+            // Without a storage prefix images stay inline, and a text model never gets one.
             expect(nanoBanana3Config({})).not.toHaveProperty('generationOutputConfig');
+            const textPayload = getGeminiPayload(
+                { model: 'gemini-3.5-flash', output_storage_uri: 'gs://out/prefix/' },
+                prompt,
+            );
+            expect(textPayload.config).not.toHaveProperty('generationOutputConfig');
         },
     );
 
