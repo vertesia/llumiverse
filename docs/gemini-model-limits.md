@@ -1,6 +1,7 @@
 # Gemini token-limit audit
 
-Checked against Google's model pages on 2026-10-12. Values are token counts, not execution defaults.
+Checked against Google's model pages on 2026-10-12; Nano Banana 3 added on 2026-12-09. Values are token counts,
+not execution defaults.
 The window column follows Google's **Context window** or **Maximum input tokens** field; output has a separate cap.
 
 | Model                                                                                                                     | Context/input window | Maximum output |
@@ -22,6 +23,7 @@ The window column follows Google's **Context window** or **Maximum input tokens*
 | [3.1 Flash Image](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-1-flash-image)           |              131,072 |         32,768 |
 | [3.1 Flash-Lite Image](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-1-flash-lite-image) |               65,536 |          4,096 |
 | [Nano Banana 2.1](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-2-1)           |              131,072 |         32,768 |
+| [Nano Banana 3](https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-3)                                |              131,072 |         65,536 |
 | [Omni Flash preview](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/omni-flash-preview)     |              131,072 |         57,920 |
 | [Omni 1.1 Flash preview](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/omni-1-1-flash)     |              131,072 |         57,920 |
 | [Omni 1.2 Flash](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/omni-1-2-flash)             |              131,072 |        260,640 |

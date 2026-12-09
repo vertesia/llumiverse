@@ -742,6 +742,8 @@ export interface ExecutionOptions extends ExecutionOptionsBase {
     /**
      * Provider output prefix for generated media. This is prepared internally and is intentionally
      * absent from StatelessExecutionOptions so API callers cannot select an arbitrary bucket.
+     * Gemini Omni video requires it. Gemini image models write their images under it when it is set, and
+     * return them inline when it is not.
      */
     output_storage_uri?: string;
     /** Runtime-only sink. Must consume the complete file and return a durable object URI before resolving. */
@@ -962,6 +964,10 @@ export enum PromptRole {
     user = 'user',
     assistant = 'assistant',
     negative = 'negative',
+    /**
+     * A mask image for image editing. On Gemini models with binary mask editing (Nano Banana 3 and later) the mask
+     * applies to the first image of the user message, white marking the area to edit; further images are references.
+     */
     mask = 'mask',
     /**
      * Used to send the response of a tool
