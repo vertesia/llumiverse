@@ -87,7 +87,9 @@ export function inspectConversation(
         mediaBlockCount += turn.media_count;
         if (turn.has_thinking) thinkingBlockCount++;
 
-        if (turn.tool_results && turn.tool_results.length > 0) {
+        const hasToolResults = Boolean(turn.tool_results && turn.tool_results.length > 0);
+        const hasToolCalls = Boolean(turn.tool_calls && turn.tool_calls.length > 0);
+        if (hasToolResults && turn.tool_results) {
             for (const tr of turn.tool_results) {
                 heavyCandidates.push({
                     turn_index: turn.index,
@@ -100,7 +102,35 @@ export function inspectConversation(
                     preview: tr.preview,
                 });
             }
-        } else if (turn.role !== 'system') {
+        }
+        if (hasToolCalls && turn.tool_calls) {
+            let toolCallTokens = 0;
+            for (const tc of turn.tool_calls) {
+                toolCallTokens += tc.approx_tokens;
+                heavyCandidates.push({
+                    turn_index: turn.index,
+                    kind: 'tool_call',
+                    call_id: tc.id,
+                    tool_name: tc.name,
+                    role: turn.role,
+                    approx_tokens: tc.approx_tokens,
+                    chars: tc.approx_tokens * 4,
+                    preview: `[tool_call: ${tc.name}]`,
+                });
+            }
+            // Also keep the whole turn as a candidate if non-tool-call text/thinking/media is substantial.
+            const residualTokens = turn.approx_tokens - toolCallTokens;
+            if (!hasToolResults && turn.role !== 'system' && residualTokens >= 500) {
+                heavyCandidates.push({
+                    turn_index: turn.index,
+                    kind: turn.media_count > 0 ? 'media' : 'turn',
+                    role: turn.role,
+                    approx_tokens: turn.approx_tokens,
+                    chars: turn.chars,
+                    preview: turn.preview,
+                });
+            }
+        } else if (!hasToolResults && turn.role !== 'system') {
             heavyCandidates.push({
                 turn_index: turn.index,
                 kind: turn.media_count > 0 ? 'media' : 'turn',

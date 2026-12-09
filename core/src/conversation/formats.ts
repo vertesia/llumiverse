@@ -20,6 +20,7 @@ export interface FormatAdapter {
     readonly requiresRoleAlternation: boolean;
     parseTurns(items: UnknownRecord[], previewChars: number): IndexedTurn[];
     replaceToolResult(items: UnknownRecord[], callId: string, replacement: string): boolean;
+    replaceToolInput(items: UnknownRecord[], callId: string, replacement: string): boolean;
     stripMedia(items: UnknownRecord[], rawStart: number, rawEnd: number): number;
     stripThinking(
         items: UnknownRecord[],
@@ -195,6 +196,20 @@ const anthropicAdapter: FormatAdapter = {
             for (const raw of item.content) {
                 if (isRecord(raw) && raw.type === 'tool_result' && raw.tool_use_id === callId) {
                     raw.content = replacement;
+                    replaced = true;
+                }
+            }
+        }
+        return replaced;
+    },
+
+    replaceToolInput(items, callId, replacement) {
+        let replaced = false;
+        for (const item of items) {
+            if (!Array.isArray(item.content)) continue;
+            for (const raw of item.content) {
+                if (isRecord(raw) && raw.type === 'tool_use' && raw.id === callId) {
+                    raw.input = { _compacted_input: replacement };
                     replaced = true;
                 }
             }
@@ -440,6 +455,29 @@ const openaiChatAdapter: FormatAdapter = {
         return replaced;
     },
 
+    replaceToolInput(items, callId, replacement) {
+        let replaced = false;
+        const compacted = { _compacted_input: replacement };
+        for (const item of items) {
+            for (const list of [item.tool_calls, item.toolCalls]) {
+                if (!Array.isArray(list)) continue;
+                for (const rawCall of list) {
+                    if (!isRecord(rawCall) || rawCall.id !== callId) continue;
+                    if (isRecord(rawCall.function)) {
+                        rawCall.function.arguments =
+                            typeof rawCall.function.arguments === 'string' ? JSON.stringify(compacted) : compacted;
+                        replaced = true;
+                    } else if ('arguments' in rawCall) {
+                        rawCall.arguments =
+                            typeof rawCall.arguments === 'string' ? JSON.stringify(compacted) : compacted;
+                        replaced = true;
+                    }
+                }
+            }
+        }
+        return replaced;
+    },
+
     stripMedia(items, rawStart, rawEnd) {
         let removed = 0;
         for (let i = rawStart; i <= rawEnd && i < items.length; i++) {
@@ -649,6 +687,18 @@ const openaiResponsesAdapter: FormatAdapter = {
         return replaced;
     },
 
+    replaceToolInput(items, callId, replacement) {
+        let replaced = false;
+        const compacted = JSON.stringify({ _compacted_input: replacement });
+        for (const item of items) {
+            if (item.type === 'function_call' && (item.call_id === callId || (!item.call_id && item.id === callId))) {
+                item.arguments = compacted;
+                replaced = true;
+            }
+        }
+        return replaced;
+    },
+
     stripMedia(items, rawStart, rawEnd) {
         let removed = 0;
         const replaceBlocks = (arr: unknown[]): { blocks: unknown[]; count: number } => {
@@ -828,6 +878,23 @@ const geminiAdapter: FormatAdapter = {
                 if (matches) {
                     fr.response = { result: replacement };
                     if ('parts' in fr) delete fr.parts;
+                    replaced = true;
+                }
+            }
+        }
+        return replaced;
+    },
+
+    replaceToolInput(items, callId, replacement) {
+        let replaced = false;
+        for (const item of items) {
+            if (!Array.isArray(item.parts)) continue;
+            for (const rawPart of item.parts) {
+                if (!isRecord(rawPart) || !isRecord(rawPart.functionCall)) continue;
+                const fc = rawPart.functionCall;
+                const matches = fc.id === callId || (!fc.id && fc.name === callId);
+                if (matches) {
+                    fc.args = { _compacted_input: replacement };
                     replaced = true;
                 }
             }
@@ -1069,6 +1136,20 @@ const bedrockConverseAdapter: FormatAdapter = {
             for (const raw of item.content) {
                 if (isRecord(raw) && isRecord(raw.toolResult) && raw.toolResult.toolUseId === callId) {
                     raw.toolResult.content = [{ text: replacement }];
+                    replaced = true;
+                }
+            }
+        }
+        return replaced;
+    },
+
+    replaceToolInput(items, callId, replacement) {
+        let replaced = false;
+        for (const item of items) {
+            if (!Array.isArray(item.content)) continue;
+            for (const raw of item.content) {
+                if (isRecord(raw) && isRecord(raw.toolUse) && raw.toolUse.toolUseId === callId) {
+                    raw.toolUse.input = { _compacted_input: replacement };
                     replaced = true;
                 }
             }

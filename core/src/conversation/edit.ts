@@ -22,12 +22,15 @@ import { validateConversation } from './validate.js';
 interface ToolPairLinks {
     /** For each turn index, every other turn index coupled to it via tool_call <-> tool_result. */
     coupledTurns: Map<number, Set<number>>;
+    /** Map from call_id to turn indices holding matching tool_calls. */
+    callTurnsByCallId: Map<string, number[]>;
     /** Map from call_id to turn indices holding matching tool_results. */
     resultTurnsByCallId: Map<string, number[]>;
 }
 
 function buildToolPairLinks(turns: IndexedTurn[]): ToolPairLinks {
     const coupledTurns = new Map<number, Set<number>>();
+    const callTurnsByCallId = new Map<string, number[]>();
     const resultTurnsByCallId = new Map<string, number[]>();
     const openCalls = new Map<string, number[]>();
 
@@ -64,6 +67,10 @@ function buildToolPairLinks(turns: IndexedTurn[]): ToolPairLinks {
         }
         if (turn.tool_calls) {
             for (const tc of turn.tool_calls) {
+                const callList = callTurnsByCallId.get(tc.id) ?? [];
+                callList.push(turn.index);
+                callTurnsByCallId.set(tc.id, callList);
+
                 const queue = openCalls.get(tc.id) ?? [];
                 queue.push(turn.index);
                 openCalls.set(tc.id, queue);
@@ -71,7 +78,7 @@ function buildToolPairLinks(turns: IndexedTurn[]): ToolPairLinks {
         }
     }
 
-    return { coupledTurns, resultTurnsByCallId };
+    return { coupledTurns, callTurnsByCallId, resultTurnsByCallId };
 }
 
 function expandRangeForToolPairs(
@@ -180,6 +187,7 @@ export function editConversation(
 
     // Separate ops by phase so all turn indices remain anchored to the pre-edit snapshot.
     const replaceOps: Array<Extract<ConversationEditOp, { op: 'replace_tool_result' }>> = [];
+    const replaceInputOps: Array<Extract<ConversationEditOp, { op: 'replace_tool_input' }>> = [];
     const stripMediaOps: Array<{ from: number; to: number }> = [];
     const stripThinkingOps: Array<{ from: number; to: number }> = [];
     const spanOps: ResolvedSpanOp[] = [];
@@ -208,6 +216,27 @@ export function editConversation(
                     }
                 }
                 replaceOps.push(op);
+                break;
+            }
+            case 'replace_tool_input': {
+                const callTurns = links.callTurnsByCallId.get(op.call_id);
+                if (!callTurns || callTurns.length === 0) {
+                    throw new ConversationEditError(
+                        'TOOL_CALL_NOT_FOUND',
+                        `No tool call found for call_id "${op.call_id}".`,
+                        { call_id: op.call_id },
+                    );
+                }
+                for (const turnIdx of callTurns) {
+                    if (isTailProtected(turnIdx)) {
+                        throw new ConversationEditError(
+                            'PROTECTED_TURN',
+                            `Cannot edit tool input "${op.call_id}" in protected turn ${turnIdx}.`,
+                            { call_id: op.call_id, turn_index: turnIdx, protected_from_turn: protectedFromTurn },
+                        );
+                    }
+                }
+                replaceInputOps.push(op);
                 break;
             }
             case 'strip_media': {
@@ -330,6 +359,30 @@ export function editConversation(
             op: 'replace_tool_result',
             description: `Replaced tool result ${op.call_id}`,
             affected_turns: resTurns,
+            approx_tokens_delta: afterTokens - beforeTokens,
+        });
+    }
+
+    // Phase 1b: replace_tool_input (in place, does not change indices).
+    for (const op of replaceInputOps) {
+        const callTurns = links.callTurnsByCallId.get(op.call_id) ?? [];
+        const beforeTokens = callTurns.reduce((sum, idx) => {
+            const tc = turns[idx].tool_calls?.find((c) => c.id === op.call_id);
+            return sum + (tc?.approx_tokens ?? 0);
+        }, 0);
+        const replaced = adapter.replaceToolInput(clonedItems, op.call_id, op.replacement);
+        if (!replaced) {
+            throw new ConversationEditError(
+                'TOOL_CALL_NOT_FOUND',
+                `Failed to locate native tool call for call_id "${op.call_id}".`,
+                { call_id: op.call_id },
+            );
+        }
+        const afterTokens = estimateTokensFromChars(JSON.stringify({ _compacted_input: op.replacement }).length);
+        applied.push({
+            op: 'replace_tool_input',
+            description: `Replaced tool input ${op.call_id}`,
+            affected_turns: callTurns,
             approx_tokens_delta: afterTokens - beforeTokens,
         });
     }
