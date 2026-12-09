@@ -972,6 +972,10 @@ export enum PromptRole {
     user = 'user',
     assistant = 'assistant',
     negative = 'negative',
+    /**
+     * A mask image for image editing. On Gemini models with binary mask editing (Nano Banana 3 and later) the mask
+     * applies to the first image of the user message, white marking the area to edit; further images are references.
+     */
     mask = 'mask',
     /**
      * Used to send the response of a tool

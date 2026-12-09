@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getModelCapabilities } from '../capability.js';
 import { resolveModelProfile } from '../model-directory.js';
+import { VertexAIGeminiOptionsSchema } from '../schemas/model-options.js';
 import { Providers } from '../types.js';
 import { getContextWindowSize, getMaxOutputTokens } from './context-windows.js';
 import {
@@ -50,6 +51,7 @@ describe('Vertex AI MaaS metadata', () => {
         ['gemini-3-pro-image-preview', 65_536, 32_768],
         ['gemini-3.1-flash-image-preview', 131_072, 32_768],
         ['gemini-nano-banana-2.1', 131_072, 32_768],
+        ['gemini-nano-banana-3', 131_072, 65_536],
         ['gemini-4-pro-image', 65_536, 32_768],
         ['gemini-4-flash-image', 131_072, 32_768],
         // Gemini 4+ chat models continue output across requests on Vertex (long decode), up to the unified window.
@@ -304,7 +306,7 @@ describe('Vertex Gemini reasoning metadata', () => {
         ['gemini-3.1-pro-preview', ['low', 'medium', 'high']],
         ['gemini-3.1-flash-lite-image', ['minimal', 'high']],
         ['gemini-nano-banana-2.1', ['minimal', 'medium', 'high']],
-        ['gemini-nano-banana-3.0', ['minimal', 'medium', 'high']],
+        ['gemini-nano-banana-3', ['minimal', 'medium', 'high']],
     ])('offers supported effort levels for %s', (model, values) => {
         const effort = getVertexAiOptions(`publishers/google/models/${model}`).options.find(
             (item) => item.name === 'effort',
@@ -552,5 +554,54 @@ describe('Vertex OpenAI GPT limits', () => {
             context_window: 1_050_000,
             max_output_tokens: 128_000,
         });
+    });
+});
+
+describe('Nano Banana 3 image options', () => {
+    const NEW_OPTIONS = ['image_width', 'image_height', 'image_background', 'image_task'];
+    const enumValues = (model: string, name: string) => {
+        const option = getVertexAiOptions(`publishers/google/models/${model}`).options.find(
+            (item) => item.name === name,
+        );
+        return option?.type === 'enum' ? Object.values(option.enum) : undefined;
+    };
+
+    it.each(['gemini-nano-banana-3', 'gemini-nano-banana-3.5', 'gemini-nano-banana-4'])(
+        'offers 8K, the wider aspect ratios, custom dimensions, background and task for %s',
+        (model) => {
+            expect(enumValues(model, 'image_size')).toEqual(['1K', '2K', '4K', '8K']);
+            expect(enumValues(model, 'image_aspect_ratio')).toEqual(
+                expect.arrayContaining(['1:1', '21:9', '4:5', '5:4', '1:4', '4:1', '1:8', '8:1']),
+            );
+            expect(enumValues(model, 'image_aspect_ratio')).toHaveLength(14);
+            expect(enumValues(model, 'image_background')).toEqual(['AUTO', 'OPAQUE', 'TRANSPARENT']);
+            expect(enumValues(model, 'image_task')).toEqual(['UPSCALE', 'SVG_LAYERING']);
+            const names = getVertexAiOptions(`publishers/google/models/${model}`).options.map((item) => item.name);
+            expect(names).toEqual(expect.arrayContaining(NEW_OPTIONS));
+            expect(getMaxTokensLimitVertexAi(`publishers/google/models/${model}`)).toBe(65_536);
+            // The provider picks the aspect ratio when it is omitted, so the metadata names no default.
+            const options = getVertexAiOptions(`publishers/google/models/${model}`).options;
+            expect(options.find((item) => item.name === 'image_aspect_ratio')).not.toHaveProperty('default');
+        },
+    );
+
+    it.each(['gemini-nano-banana-2.1', 'gemini-3-pro-image', 'gemini-3.1-flash-image'])(
+        'keeps the earlier option set for %s',
+        (model) => {
+            expect(enumValues(model, 'image_size')).toEqual(['1K', '2K', '4K']);
+            expect(enumValues(model, 'image_aspect_ratio')).toHaveLength(8);
+            const names = getVertexAiOptions(`publishers/google/models/${model}`).options.map((item) => item.name);
+            for (const name of NEW_OPTIONS) expect(names).not.toContain(name);
+        },
+    );
+
+    it('accepts every offered value in the options schema', () => {
+        for (const name of ['image_size', 'image_aspect_ratio', 'image_background', 'image_task']) {
+            for (const value of enumValues('gemini-nano-banana-3', name) ?? []) {
+                expect(
+                    VertexAIGeminiOptionsSchema.safeParse({ _option_id: 'vertexai-gemini', [name]: value }).success,
+                ).toBe(true);
+            }
+        }
     });
 });

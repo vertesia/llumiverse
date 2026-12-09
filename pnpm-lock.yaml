@@ -335,8 +335,8 @@ importers:
         specifier: ^7.8.0
         version: 7.8.0
       '@google/genai':
-        specifier: ^3.6.1
-        version: 3.6.1(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
+        specifier: ^3.8.0
+        version: 3.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@huggingface/inference':
         specifier: ^4.13.33
         version: 4.13.33
@@ -737,8 +737,8 @@ packages:
     resolution: {integrity: sha512-OR7hM/0EkSQnOPyIxSS+2uKuvK0bZUkWhKgMe16oZb+snPUOTRgmXH37zWKIToMBTViCfRqTHuow7A4FsGWvgw==}
     engines: {node: '>=22'}
 
-  '@google/genai@3.6.1':
-    resolution: {integrity: sha512-DQIkZkl+VoZc+RUSaJ41vRuywjQDpP0t/oUf5/ddQhNW6JsPjVULW2EgHmuJ1mrr6ACtrmUdPlqtNXF1yfKySg==}
+  '@google/genai@3.8.0':
+    resolution: {integrity: sha512-W5LDN0KLrC4XFePDBPhPh0VbWlL2NmoIWWgV85N9kUFyQ++WjwA3+lFphbk23y0159Auckn4vbPU1EcWcUUYWg==}
     engines: {node: '>=22.0.0'}
     peerDependencies:
       '@modelcontextprotocol/sdk': ^1.25.2
@@ -3055,7 +3055,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@google/genai@3.6.1(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
+  '@google/genai@3.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
     dependencies:
       google-auth-library: 11.3.4
       p-retry: 4.6.2

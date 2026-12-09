@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ApiError } from '@google/genai';
 import {
+    type Background,
     type Candidate,
     type Content,
     FinishReason,
@@ -14,6 +15,8 @@ import {
     type GenerateContentResponseUsageMetadata,
     HarmBlockThreshold,
     HarmCategory,
+    ImageReferenceType,
+    type ImageTask,
     MediaModality,
     Modality,
     type Part,
@@ -39,6 +42,7 @@ import {
     hasGeminiSamplingRestriction,
     incrementConversationTurn,
     isGeminiModelVersionGte,
+    isNanoBananaVersionGte,
     isPermanentAuthErrorMessage,
     isToolResultAttachmentSupported,
     type JSONObject,
@@ -401,8 +405,10 @@ export function getGeminiPayload(
         thinkingConfig,
         labels: options.labels,
         imageConfig: {
-            imageSize: model_options?.image_size,
+            imageSize: isImageModel ? geminiImageSize(model_options) : undefined,
             aspectRatio: model_options?.image_aspect_ratio,
+            background: model_options?.image_background as Background | undefined,
+            task: model_options?.image_task as ImageTask | undefined,
             personGeneration: model_options?.person_generation,
             prominentPeople: getProminentPeopleOption(model_options?.prominent_people),
             outputMimeType: model_options?.output_mime_type,
@@ -919,6 +925,19 @@ function assertSupportedGeminiFinishReason(candidate: {
     return isRecoverableToolCall;
 }
 
+/** Custom dimensions travel as `<width>x<height>` in `imageConfig.imageSize`, the field that also takes a size tier. */
+function geminiImageSize(model_options: VertexAIGeminiOptions | undefined): string | undefined {
+    const { image_size, image_width, image_height } = model_options ?? {};
+    if (image_width === undefined && image_height === undefined) return image_size;
+    if (image_width === undefined || image_height === undefined) {
+        throw new Error('image_width and image_height must be set together');
+    }
+    if (image_size !== undefined) {
+        throw new Error('image_size cannot be combined with image_width and image_height');
+    }
+    return `${image_width}x${image_height}`;
+}
+
 function geminiThinkingLevelForEffort(effort: VertexAIGeminiOptions['effort']): ThinkingLevel | undefined {
     switch (effort) {
         case 'minimal':
@@ -1165,6 +1184,10 @@ export class GeminiModelDefinition implements ModelDefinition<GenerateContentPro
             unwrapConversationArray<Content>(options.conversation) ??
             (Array.isArray(options.conversation) ? (options.conversation as Content[]) : []);
         const callNamesById = functionCallNamesById(history);
+        // Binary mask editing: the mask and the image it applies to are tagged parts of one user turn.
+        // https://docs.cloud.google.com/gemini/platform/models/capabilities/mask-edit-images
+        const supportsBinaryMasks = isNanoBananaVersionGte(modelName, 3, 0);
+        const maskParts: Part[] = [];
 
         for (const msg of segments) {
             // Role specific handling
@@ -1212,8 +1235,16 @@ export class GeminiModelDefinition implements ModelDefinition<GenerateContentPro
                     role: 'user',
                     parts: [functionResponsePart],
                 });
+            } else if (msg.role === PromptRole.mask && supportsBinaryMasks) {
+                if (msg.content) maskParts.push({ text: msg.content });
+                for (const f of msg.files ?? []) {
+                    maskParts.push({
+                        ...(await fileToMediaPart(f, inlineBudget)),
+                        imageMetadata: { referenceType: ImageReferenceType.MASK },
+                    });
+                }
             } else {
-                // PromptRole.user, PromptRole.assistant, PromptRole.safety
+                // PromptRole.user, PromptRole.assistant, PromptRole.safety, and PromptRole.mask without mask editing
                 const parts: Part[] = [];
                 // Text content handling
                 if (msg.content) {
@@ -1242,6 +1273,23 @@ export class GeminiModelDefinition implements ModelDefinition<GenerateContentPro
                         });
                     }
                 }
+            }
+        }
+
+        if (maskParts.length > 0) {
+            const isImage = (part: Part) => (part.inlineData ?? part.fileData)?.mimeType?.startsWith('image/');
+            const userTurns = contents.filter(
+                (content) => content.role === 'user' && !content.parts?.[0]?.functionResponse,
+            );
+            // The mask joins the turn that holds the image; without one, the image to edit is in the conversation.
+            const turn = userTurns.findLast((content) => content.parts?.some(isImage)) ?? userTurns.at(-1);
+            if (turn?.parts) {
+                // The first image of the turn is the one to edit; any others stay untagged references.
+                const base = maskParts.some((part) => part.imageMetadata) ? turn.parts.find(isImage) : undefined;
+                if (base) base.imageMetadata = { referenceType: ImageReferenceType.BASE_IMAGE };
+                turn.parts.push(...maskParts);
+            } else {
+                contents.push({ role: 'user', parts: maskParts });
             }
         }
 
