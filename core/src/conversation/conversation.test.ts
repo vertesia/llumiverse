@@ -408,4 +408,215 @@ describe('editConversation across all 5 native formats', () => {
             ]),
         ).toThrowError(ConversationEditError);
     });
+
+    it('replaces bulky tool inputs across all 5 provider formats while preserving pairing and signatures', () => {
+        const cases: Array<{
+            name: string;
+            format: 'anthropic' | 'openai-chat' | 'openai-responses' | 'gemini' | 'bedrock-converse';
+            callId: string;
+            conv: unknown;
+            check: (edited: unknown) => void;
+        }> = [
+            {
+                name: 'anthropic',
+                format: 'anthropic',
+                callId: 'toolu_write_1',
+                conv: {
+                    messages: [
+                        { role: 'user', content: 'Write a script' },
+                        {
+                            role: 'assistant',
+                            content: [
+                                {
+                                    type: 'tool_use',
+                                    id: 'toolu_write_1',
+                                    name: 'write_artifact',
+                                    input: { path: 'scripts/a.py', content: LARGE_TEXT },
+                                },
+                            ],
+                        },
+                        {
+                            role: 'user',
+                            content: [
+                                { type: 'tool_result', tool_use_id: 'toolu_write_1', content: 'Saved scripts/a.py' },
+                            ],
+                        },
+                    ],
+                },
+                check: (edited) => {
+                    const msgs = (edited as { messages: Array<{ content: Array<Record<string, unknown>> }> }).messages;
+                    expect(msgs[1].content[0].input).toEqual({ _compacted_input: 'Wrote scripts/a.py (v1)' });
+                },
+            },
+            {
+                name: 'openai-chat',
+                format: 'openai-chat',
+                callId: 'call_write_1',
+                conv: {
+                    messages: [
+                        { role: 'user', content: 'Write a script' },
+                        {
+                            role: 'assistant',
+                            content: null,
+                            tool_calls: [
+                                {
+                                    id: 'call_write_1',
+                                    type: 'function',
+                                    function: {
+                                        name: 'write_artifact',
+                                        arguments: JSON.stringify({ path: 'scripts/a.py', content: LARGE_TEXT }),
+                                    },
+                                },
+                            ],
+                        },
+                        { role: 'tool', tool_call_id: 'call_write_1', content: 'Saved scripts/a.py' },
+                    ],
+                },
+                check: (edited) => {
+                    const msgs = (
+                        edited as { messages: Array<{ tool_calls?: Array<{ function: { arguments: string } }> }> }
+                    ).messages;
+                    expect(JSON.parse(msgs[1].tool_calls?.[0].function.arguments ?? '{}')).toEqual({
+                        _compacted_input: 'Wrote scripts/a.py (v1)',
+                    });
+                },
+            },
+            {
+                name: 'openai-responses',
+                format: 'openai-responses',
+                callId: 'fc_write_1',
+                conv: {
+                    _arrayConversation: [
+                        { role: 'user', content: [{ type: 'input_text', text: 'Write a script' }] },
+                        {
+                            type: 'function_call',
+                            call_id: 'fc_write_1',
+                            name: 'write_artifact',
+                            arguments: JSON.stringify({ path: 'scripts/a.py', content: LARGE_TEXT }),
+                        },
+                        { type: 'function_call_output', call_id: 'fc_write_1', output: 'Saved scripts/a.py' },
+                    ],
+                },
+                check: (edited) => {
+                    const items = (edited as { _arrayConversation: Array<Record<string, unknown>> })._arrayConversation;
+                    expect(JSON.parse(String(items[1].arguments))).toEqual({
+                        _compacted_input: 'Wrote scripts/a.py (v1)',
+                    });
+                },
+            },
+            {
+                name: 'gemini',
+                format: 'gemini',
+                callId: 'gem_write_1',
+                conv: {
+                    _arrayConversation: [
+                        { role: 'user', parts: [{ text: 'Write a script' }] },
+                        {
+                            role: 'model',
+                            parts: [
+                                {
+                                    thoughtSignature: 'sig_keep_me',
+                                    functionCall: {
+                                        id: 'gem_write_1',
+                                        name: 'write_artifact',
+                                        args: { path: 'scripts/a.py', content: LARGE_TEXT },
+                                    },
+                                },
+                            ],
+                        },
+                        {
+                            role: 'user',
+                            parts: [
+                                {
+                                    functionResponse: {
+                                        id: 'gem_write_1',
+                                        name: 'write_artifact',
+                                        response: { result: 'Saved scripts/a.py' },
+                                    },
+                                },
+                            ],
+                        },
+                    ],
+                },
+                check: (edited) => {
+                    const items = (edited as { _arrayConversation: Array<{ parts: Array<Record<string, unknown>> }> })
+                        ._arrayConversation;
+                    expect(items[1].parts[0].thoughtSignature).toBe('sig_keep_me');
+                    expect((items[1].parts[0].functionCall as Record<string, unknown>).args).toEqual({
+                        _compacted_input: 'Wrote scripts/a.py (v1)',
+                    });
+                },
+            },
+            {
+                name: 'bedrock-converse',
+                format: 'bedrock-converse',
+                callId: 'bdr_write_1',
+                conv: {
+                    messages: [
+                        { role: 'user', content: [{ text: 'Write a script' }] },
+                        {
+                            role: 'assistant',
+                            content: [
+                                {
+                                    toolUse: {
+                                        toolUseId: 'bdr_write_1',
+                                        name: 'write_artifact',
+                                        input: { path: 'scripts/a.py', content: LARGE_TEXT },
+                                    },
+                                },
+                            ],
+                        },
+                        {
+                            role: 'user',
+                            content: [
+                                { toolResult: { toolUseId: 'bdr_write_1', content: [{ text: 'Saved scripts/a.py' }] } },
+                            ],
+                        },
+                    ],
+                },
+                check: (edited) => {
+                    const msgs = (edited as { messages: Array<{ content: Array<Record<string, unknown>> }> }).messages;
+                    expect((msgs[1].content[0].toolUse as Record<string, unknown>).input).toEqual({
+                        _compacted_input: 'Wrote scripts/a.py (v1)',
+                    });
+                },
+            },
+        ];
+
+        for (const c of cases) {
+            const inspected = inspectConversation(c.conv, { format: c.format });
+            expect(inspected.heaviest_items[0]).toMatchObject({
+                kind: 'tool_call',
+                call_id: c.callId,
+                tool_name: 'write_artifact',
+            });
+
+            const res = editConversation(
+                c.conv,
+                [{ op: 'replace_tool_input', call_id: c.callId, replacement: 'Wrote scripts/a.py (v1)' }],
+                { format: c.format },
+            );
+            expect(res.approx_tokens_saved).toBeGreaterThan(4_000);
+            expect(res.applied[0].op).toBe('replace_tool_input');
+            expect(validateConversation(res.conversation, { format: c.format }).valid).toBe(true);
+            c.check(res.conversation);
+        }
+    });
+
+    it('rejects replace_tool_input on protected in-flight turn and unknown call_id', () => {
+        const conv = makeAnthropicConversation(true);
+        const inFlightTurn = findInFlightTurnIndex(conv, { format: 'anthropic' });
+        expect(inFlightTurn).toBe(5);
+        expect(() =>
+            editConversation(conv, [{ op: 'replace_tool_input', call_id: 'toolu_2', replacement: 'nope' }], {
+                format: 'anthropic',
+                protected_from_turn: inFlightTurn,
+            }),
+        ).toThrowError(/protected turn/i);
+        expect(() =>
+            editConversation(conv, [{ op: 'replace_tool_input', call_id: 'toolu_missing', replacement: 'nope' }], {
+                format: 'anthropic',
+            }),
+        ).toThrowError(/No tool call found/i);
+    });
 });
