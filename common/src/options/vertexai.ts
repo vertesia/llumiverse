@@ -38,7 +38,7 @@ import {
     isGeminiOmniVersionGte,
     isGeminiOmniVideoModel,
     isMetaMuseModel,
-    isModelFamilyVersionGTE,
+    isNanoBananaVersionGte,
     parseOpenAIGptVersion,
     supportsGeminiXHighThinking,
     supportsVertexAIClaudeFastMode,
@@ -448,7 +448,7 @@ function getGeminiEffortOptions(model: string): Record<string, string> {
     if (model.includes('gemini-3-pro-image')) {
         return { High: 'high' };
     }
-    if (isModelFamilyVersionGTE(model, 'gemini-nano-banana-', 2, 1)) {
+    if (isNanoBananaVersionGte(model, 2, 1)) {
         return { Minimal: 'minimal', Medium: 'medium', High: 'high' };
     }
     if (
@@ -470,12 +470,13 @@ function getGeminiEffortOptions(model: string): Record<string, string> {
     return { Minimal: 'minimal', Low: 'low', Medium: 'medium', High: 'high' };
 }
 
-function getGeminiThinkingOptionItems(model: string): ModelOptionInfoItem[] {
+function getGeminiThinkingOptionItems(model: string, isImageModel = false): ModelOptionInfoItem[] {
     return [
         {
             name: 'include_thoughts',
             type: OptionType.boolean,
-            default: true,
+            // Off for image models: with thoughts on, some also return a draft image that duplicates the result.
+            default: !isImageModel,
             description: "Include the model's reasoning process in the response",
         },
         {
@@ -519,6 +520,7 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
         const isNanoBanana = model.includes('gemini-nano-banana');
         const isGemini25OrLater = isNanoBanana || isGeminiModelVersionGte(model, '2.5');
         const isGemini3OrLater = isNanoBanana || isGeminiModelVersionGte(model, '3.0');
+        const isNanoBanana3OrLater = isNanoBananaVersionGte(model, 3, 0);
 
         const max_tokens_limit = getGeminiMaxTokensLimit(model);
         const excludeOptions = [
@@ -572,8 +574,17 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
                         '9:16': '9:16',
                         '16:9': '16:9',
                         '21:9': '21:9',
+                        ...(isNanoBanana3OrLater && {
+                            '4:5': '4:5',
+                            '5:4': '5:4',
+                            '1:4': '1:4',
+                            '4:1': '4:1',
+                            '1:8': '1:8',
+                            '8:1': '8:1',
+                        }),
                     },
-                    default: '1:1',
+                    // Nano Banana 3 picks the ratio from the prompt, or keeps the input ratio on edits.
+                    ...(!isNanoBanana3OrLater && { default: '1:1' }),
                     description: 'Aspect ratio of the generated images',
                 },
                 {
@@ -608,10 +619,55 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
                     '1K': '1K',
                     '2K': '2K',
                     '4K': '4K',
+                    ...(isNanoBanana3OrLater && { '8K': '8K' }),
                 },
                 default: '1K',
                 description: 'Size of generated images',
             });
+        }
+
+        // https://docs.cloud.google.com/gemini/platform/models/guides/gemini-nano-banana-3
+        if (isNanoBanana3OrLater) {
+            const customDimension = {
+                type: OptionType.numeric,
+                min: 1,
+                integer: true,
+            } as const;
+            imageOptions.push(
+                {
+                    ...customDimension,
+                    name: 'image_width',
+                    description:
+                        'Custom output width in pixels, set together with the height. The area ranges from about ' +
+                        '512x512 to 2048x2048 and the aspect ratio from 1:8 to 8:1. Not combined with a size or ratio',
+                },
+                {
+                    ...customDimension,
+                    name: 'image_height',
+                    description: 'Custom output height in pixels, set together with the width',
+                },
+                {
+                    name: 'image_background',
+                    type: OptionType.enum,
+                    enum: {
+                        Auto: 'AUTO',
+                        Opaque: 'OPAQUE',
+                        Transparent: 'TRANSPARENT',
+                    },
+                    description: 'Background of the generated images. Transparent requires PNG output',
+                },
+                {
+                    name: 'image_task',
+                    type: OptionType.enum,
+                    enum: {
+                        Upscale: 'UPSCALE',
+                        'Layered SVG': 'SVG_LAYERING',
+                    },
+                    description:
+                        'Upscale the input images to 2K, 4K or 8K without a text prompt, or generate an editable ' +
+                        'layered SVG with a PNG preview. Unset generates or edits images from the prompt',
+                },
+            );
         }
 
         // Output format: all image models
@@ -640,7 +696,7 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
         }
 
         // Thinking options: 3.0+ (same as non-image counterparts)
-        const thinkingOptions = isGemini3OrLater ? getGeminiThinkingOptionItems(model) : [];
+        const thinkingOptions = isGemini3OrLater ? getGeminiThinkingOptionItems(model, true) : [];
 
         return {
             _option_id: 'vertexai-gemini',

@@ -611,8 +611,24 @@ export const VertexAIGeminiOptionsSchema = z
         transcription_diarization: z.boolean().optional(),
         transcription_word_timestamps: z.boolean().optional(),
         transcription_vocabulary: z.array(z.string()).optional(),
-        image_aspect_ratio: z.enum(['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9']).optional(),
-        image_size: z.enum(['1K', '2K', '4K']).optional(),
+        image_aspect_ratio: z
+            .enum(['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9', '1:4', '4:1', '4:5', '5:4', '1:8', '8:1'])
+            .optional(),
+        image_size: z.enum(['1K', '2K', '4K', '8K']).optional(),
+        image_width: z
+            .number()
+            .int()
+            .positive()
+            .meta({ description: 'Custom output width in pixels. Set together with image_height.' })
+            .optional(),
+        image_height: z
+            .number()
+            .int()
+            .positive()
+            .meta({ description: 'Custom output height in pixels. Set together with image_width.' })
+            .optional(),
+        image_background: z.enum(['AUTO', 'OPAQUE', 'TRANSPARENT']).optional(),
+        image_task: z.enum(['UPSCALE', 'SVG_LAYERING']).optional(),
         person_generation: z.enum(['ALLOW_ALL', 'ALLOW_ADULT', 'ALLOW_NONE']).optional(),
         prominent_people: z
             .enum(['PROMINENT_PEOPLE_UNSPECIFIED', 'ALLOW_PROMINENT_PEOPLE', 'BLOCK_PROMINENT_PEOPLE'])
