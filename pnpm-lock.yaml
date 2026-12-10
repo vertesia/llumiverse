@@ -338,8 +338,8 @@ importers:
         specifier: ^3.8.0
         version: 3.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@huggingface/inference':
-        specifier: ^4.13.33
-        version: 4.13.33
+        specifier: ^4.14.0
+        version: 4.14.2
       '@llumiverse/common':
         specifier: workspace:*
         version: link:../common
@@ -765,16 +765,16 @@ packages:
     peerDependencies:
       hono: 4.13.16
 
-  '@huggingface/inference@4.13.33':
-    resolution: {integrity: sha512-2BvmSaCNOO5tkJ+OD6KICSfhNE2qliU5pTwme+VMGAlC/y0jFQnmUuY1ZVSIgEzUitYWyQF62F02PioupNwphg==}
+  '@huggingface/inference@4.14.2':
+    resolution: {integrity: sha512-KnbmK4JbheT5FOo/4dH1OW8bpI90scFyJROV4VDeIcHUVmFomjA5uPJP6v+MRFM0FLQz/FfMeIdUwp5qYUEAkw==}
     engines: {node: '>=18'}
 
   '@huggingface/jinja@0.5.13':
     resolution: {integrity: sha512-jM17MqFily1iyT/1LD3r5w8/CZiyapVB0+7vOw48PfVtzyKsXStmHE4jVTyDAD05Tqv3un1xrS9ILUU1ugQAYQ==}
     engines: {node: '>=18'}
 
-  '@huggingface/tasks@0.22.25':
-    resolution: {integrity: sha512-uH2CHeujkivMfeJdwEH+kHp7m1aUdlHvOldYqPexRcgU3ILr+w4KC3iT2jeOg6nP4eurDXqoHw7ZSZz15RGk2Q==}
+  '@huggingface/tasks@0.22.39':
+    resolution: {integrity: sha512-QVU3z2uCyfU/VEZKj4fZ0gvlCDkeQXvhkrhRH7e6m8sJZvjOe4jyUe1tu1zK1W8bGdWIi+ZHasDC0Qfta/ykdg==}
 
   '@isaacs/nonrecursive-glob-match@1.1.0':
     resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
@@ -3101,14 +3101,14 @@ snapshots:
     dependencies:
       hono: 4.13.16
 
-  '@huggingface/inference@4.13.33':
+  '@huggingface/inference@4.14.2':
     dependencies:
       '@huggingface/jinja': 0.5.13
-      '@huggingface/tasks': 0.22.25
+      '@huggingface/tasks': 0.22.39
 
   '@huggingface/jinja@0.5.13': {}
 
-  '@huggingface/tasks@0.22.25': {}
+  '@huggingface/tasks@0.22.39': {}
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
 

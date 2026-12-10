@@ -150,7 +150,7 @@
         "@azure/identity": "^4.14.1",
         "@google-cloud/aiplatform": "^7.8.0",
         "@google/genai": "^3.8.0",
-        "@huggingface/inference": "^4.13.33",
+        "@huggingface/inference": "^4.14.0",
         "@llumiverse/common": "workspace:*",
         "@llumiverse/core": "workspace:*",
         "@mistralai/mistralai": "^4.0.0",
