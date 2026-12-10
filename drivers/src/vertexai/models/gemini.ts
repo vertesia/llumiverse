@@ -18,8 +18,10 @@ import {
     ImageReferenceType,
     type ImageTask,
     MediaModality,
+    MediaResolution,
     Modality,
     type Part,
+    PartMediaResolutionLevel,
     ProminentPeople,
     type SafetyRating,
     type SafetySetting,
@@ -391,6 +393,10 @@ export function getGeminiPayload(
         logModelOptionException(logger, options.model, model_options, ['temperature', 'top_p'], 'nano_banana_sampling');
     }
     const thinkingConfig = geminiThinkingConfig(options, logger);
+    const mediaResolution = geminiRequestMediaResolution(model_options?.media_resolution);
+    if (model_options?.media_resolution === 'ultra_high') {
+        payloadContents = withUltraHighImageResolution(payloadContents);
+    }
     const configNanoBanana: GenerateContentConfig = {
         systemInstruction: prompt.system,
         safetySettings: geminiSafetySettings,
@@ -403,6 +409,7 @@ export function getGeminiPayload(
         maxOutputTokens: model_options?.max_tokens,
         stopSequences: model_options?.stop_sequence,
         thinkingConfig,
+        mediaResolution,
         labels: options.labels,
         imageConfig: {
             imageSize: isImageModel ? geminiImageSize(model_options) : undefined,
@@ -456,6 +463,7 @@ export function getGeminiPayload(
         frequencyPenalty: model_options?.frequency_penalty,
         seed: model_options?.seed,
         thinkingConfig,
+        mediaResolution,
         labels: options.labels,
     };
 
@@ -932,6 +940,35 @@ function assertSupportedGeminiFinishReason(candidate: {
         throw new GeminiFinishReasonError(candidate.finishReason, candidate.finishMessage, candidate.safetyRatings);
     }
     return isRecoverableToolCall;
+}
+
+/**
+ * The request-wide input resolution. The provider has no request-wide ultra high level: it exists on image parts
+ * only, and a video or a PDF marked with it fails the request. So `ultra_high` reads everything at high here, and
+ * `withUltraHighImageResolution` raises the images.
+ */
+function geminiRequestMediaResolution(level: VertexAIGeminiOptions['media_resolution']): MediaResolution | undefined {
+    switch (level) {
+        case 'low':
+            return MediaResolution.MEDIA_RESOLUTION_LOW;
+        case 'medium':
+            return MediaResolution.MEDIA_RESOLUTION_MEDIUM;
+        case 'high':
+        case 'ultra_high':
+            return MediaResolution.MEDIA_RESOLUTION_HIGH;
+        default:
+            return undefined;
+    }
+}
+
+/** Ask for the highest input resolution on every image part, without changing the caller's conversation. */
+function withUltraHighImageResolution(contents: Content[]): Content[] {
+    const mediaResolution = { level: PartMediaResolutionLevel.MEDIA_RESOLUTION_ULTRA_HIGH };
+    const isImage = (part: Part) => (part.inlineData ?? part.fileData)?.mimeType?.startsWith('image/');
+    return contents.map((content) => ({
+        ...content,
+        parts: content.parts?.map((part) => (isImage(part) ? { ...part, mediaResolution } : part)),
+    }));
 }
 
 /** Custom dimensions travel as `<width>x<height>` in `imageConfig.imageSize`, the field that also takes a size tier. */

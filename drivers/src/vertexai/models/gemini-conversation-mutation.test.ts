@@ -684,6 +684,63 @@ describe('Nano Banana image requests', () => {
         });
     });
 
+    describe('media_resolution', () => {
+        const image = { inlineData: { mimeType: 'image/png', data: 'aW1hZ2U=' } };
+        const storedImage = { fileData: { mimeType: 'image/jpeg', fileUri: 'gs://bucket/input.jpg' } };
+        // The provider rejects the ultra high level on anything but an image.
+        const pdf = { inlineData: { mimeType: 'application/pdf', data: 'cGRm' } };
+        const video = { fileData: { mimeType: 'video/mp4', fileUri: 'gs://bucket/input.mp4' } };
+        const contents = [
+            { role: 'user', parts: [image, pdf, { text: 'Make it blue.' }] },
+            { role: 'model', parts: [{ text: 'Done.' }, image] },
+            { role: 'user', parts: [storedImage, video, { text: 'Now compare.' }] },
+        ];
+        const payload = (model: string, media_resolution?: string) =>
+            getGeminiPayload(
+                { model, model_options: { _option_id: 'vertexai-gemini', media_resolution } as VertexAIGeminiOptions },
+                { contents },
+            );
+        const partLevels = (sent: ReturnType<typeof payload>) =>
+            (sent.contents as typeof contents).flatMap((content) =>
+                content.parts.map((part) => (part as { mediaResolution?: { level: string } }).mediaResolution?.level),
+            );
+
+        it.each(['gemini-nano-banana-3', 'gemini-3.5-flash'])('sends a request-wide level for %s', (model) => {
+            for (const level of ['low', 'medium', 'high']) {
+                const sent = payload(model, level);
+                expect(sent.config?.mediaResolution).toBe(`MEDIA_RESOLUTION_${level.toUpperCase()}`);
+                expect(partLevels(sent).filter(Boolean)).toEqual([]);
+            }
+        });
+
+        it.each(['gemini-nano-banana-3', 'gemini-3.5-flash'])(
+            'sends nothing when the option is unset or not a level, for %s',
+            (model) => {
+                for (const level of [undefined, 'constructor', 'toString']) {
+                    const sent = payload(model, level);
+                    expect(sent.config?.mediaResolution).toBeUndefined();
+                    expect(partLevels(sent).filter(Boolean)).toEqual([]);
+                }
+            },
+        );
+
+        it.each(['gemini-nano-banana-3', 'gemini-3.5-flash'])(
+            'reads images at ultra high and the other media at high for %s',
+            (model) => {
+                const sent = payload(model, 'ultra_high');
+                expect(sent.config?.mediaResolution).toBe('MEDIA_RESOLUTION_HIGH');
+                const ultra = 'MEDIA_RESOLUTION_ULTRA_HIGH';
+                expect(partLevels(sent)).toEqual([
+                    ...[ultra, undefined, undefined],
+                    ...[undefined, ultra],
+                    ...[ultra, undefined, undefined],
+                ]);
+                // The caller's conversation is stored and replayed with other options: it stays as it was.
+                expect(JSON.stringify(contents)).not.toContain('mediaResolution');
+            },
+        );
+    });
+
     it.each([false, true])(
         'writes images to Cloud Storage and returns their URIs (streaming=%s)',
         async (streaming) => {

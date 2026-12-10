@@ -3211,6 +3211,16 @@
                         "type": "string"
                     }
                 },
+                "media_resolution": {
+                    "type": "string",
+                    "enum": [
+                        "low",
+                        "medium",
+                        "high",
+                        "ultra_high"
+                    ],
+                    "description": "Resolution at which input images, video frames and PDF pages are read. Higher levels use more input tokens. ultra_high applies to images; other media are read at high."
+                },
                 "image_aspect_ratio": {
                     "type": "string",
                     "enum": [
