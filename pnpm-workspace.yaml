@@ -66,7 +66,9 @@ overrides:
   "nanoid@<3.3.17": 3.3.18
   # GHSA path traversal in sourceMappingURL auto-loading. Reached via vitest > vite > postcss.
   "postcss@<8.5.18": ^8.5.18
-  protobufjs@<=7.6.4: 7.6.5
+  # GHSA-vr58-973w-rrxh (unbounded recursion in Any.fromObject) and GHSA-85hq-9rm8-3w8q (malformed input
+  # decoded across field and message boundaries), fixed in 7.6.6 and 8.8.0.
+  "protobufjs@<7.6.6": 7.6.6
   # GHSA-xcx6-jx8p-x3h5: auth-code flow parameter disclosure. @azure/identity still declares ^6, but
   # MSAL Node 7's only breaking change removes responseMode from acquireTokenInteractive, which it does not use.
   "@azure/msal-node@<7.1.0": ^7.1.0
