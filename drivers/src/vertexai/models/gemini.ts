@@ -2177,10 +2177,26 @@ function boundedInlineStream(
     );
 }
 
+const YOUTUBE_HOSTS: ReadonlySet<string> = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be']);
+
+/** A YouTube video page: the provider reads the video from its URL, and the page itself holds no video bytes. */
+function isYouTubeVideoUrl(uri: string): boolean {
+    if (!URL.canParse(uri)) return false;
+    const url = new URL(uri);
+    return url.protocol === 'https:' && YOUTUBE_HOSTS.has(url.hostname);
+}
+
 async function fileToMediaPart(file: DataSource, budget: InlineMediaBudget): Promise<GeminiMediaPart> {
     const fileUri = await file.getURI();
     if (fileUri.startsWith('gs://') || fileUri.startsWith('https://storage.googleapis.com/')) {
         return { fileData: { fileUri, mimeType: file.mime_type } };
+    }
+    if (isYouTubeVideoUrl(fileUri)) {
+        // The URL has no file extension and its page is HTML, so the source cannot name the type. The provider
+        // requires one beside a file URI, and its YouTube examples send video/mp4.
+        // https://docs.cloud.google.com/gemini/platform/models/capabilities/video-to-image-generation
+        const mimeType = file.mime_type.startsWith('video/') ? file.mime_type : 'video/mp4';
+        return { fileData: { fileUri, mimeType } };
     }
     const source = await file.getStream();
     // Audio keeps its tighter per-file cap and still counts toward the request total.

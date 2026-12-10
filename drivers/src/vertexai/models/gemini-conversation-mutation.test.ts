@@ -535,6 +535,58 @@ describe('GeminiModelDefinition - no conversation mutation', () => {
         });
     });
 
+    describe('createPrompt with a file at an https URL', () => {
+        const part = async (uri: string, mime_type: string) => {
+            const file: DataSource = {
+                name: 'input',
+                mime_type,
+                getURI: vi.fn().mockResolvedValue(uri),
+                getURL: vi.fn().mockResolvedValue(uri),
+                getStream: vi.fn().mockResolvedValue(new Blob(['bytes']).stream()),
+            };
+            const prompt = await new GeminiModelDefinition('gemini-nano-banana-3').createPrompt(
+                {} as VertexAIDriver,
+                [{ role: PromptRole.user, content: 'Draw a thumbnail.', files: [file] }],
+                { model: 'publishers/google/models/gemini-nano-banana-3' },
+            );
+            return { part: prompt.contents[0].parts?.[1], file };
+        };
+
+        it.each([
+            'https://www.youtube.com/watch?v=rjoMZyxncUI',
+            'https://youtube.com/watch?v=rjoMZyxncUI&t=10s',
+            'https://m.youtube.com/watch?v=rjoMZyxncUI',
+            'https://youtu.be/rjoMZyxncUI',
+            'https://www.youtube.com/shorts/rjoMZyxncUI',
+        ])('sends the YouTube video %s by its URL, without reading it', async (uri) => {
+            // A page URL has no extension, so the source reports a generic or an HTML type.
+            for (const mime of ['application/octet-stream', 'text/html']) {
+                const { part: sent, file } = await part(uri, mime);
+                expect(sent).toEqual({ fileData: { fileUri: uri, mimeType: 'video/mp4' } });
+                expect(file.getStream).not.toHaveBeenCalled();
+            }
+        });
+
+        it('keeps a video type the source names', async () => {
+            const { part: sent } = await part('https://youtu.be/rjoMZyxncUI', 'video/webm');
+            expect(sent).toEqual({ fileData: { fileUri: 'https://youtu.be/rjoMZyxncUI', mimeType: 'video/webm' } });
+        });
+
+        it.each([
+            'https://example.com/clip.mp4',
+            'https://youtube.com.example.com/watch?v=x',
+            'https://example.com/?u=https://www.youtube.com/watch?v=x',
+            'http://www.youtube.com/watch?v=x',
+            'https://notyoutube.com/watch?v=x',
+        ])('still reads the bytes of %s', async (uri) => {
+            const { part: sent, file } = await part(uri, 'video/mp4');
+            expect(file.getStream).toHaveBeenCalledTimes(1);
+            expect(sent).toEqual({
+                inlineData: { data: Buffer.from('bytes').toString('base64'), mimeType: 'video/mp4' },
+            });
+        });
+    });
+
     it('requestTextCompletion: does not mutate prompt.contents when tools=[] and conversation has function parts', async () => {
         const modelDef = new GeminiModelDefinition('gemini-2.0-flash');
         const originalContents = makeContentsWithFunctionParts();
