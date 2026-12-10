@@ -161,7 +161,7 @@
         "groq-sdk": "^1.6.0",
         "lru-cache": "^11.5.4",
         "node-web-stream-adapters": "^0.2.1",
-        "openai": "7.68.0",
+        "openai": "7.69.0",
         "replicate": "^1.4.0",
         "together-ai": "^1.3.0"
     },
