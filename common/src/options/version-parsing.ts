@@ -41,6 +41,11 @@ export function isModelFamilyVersionGTE(
     return major > targetMajor || (major === targetMajor && minor >= targetMinor);
 }
 
+/** Nano Banana image models (`gemini-nano-banana-2.1`, `gemini-nano-banana-3`). */
+export function isNanoBananaVersionGte(model: string, targetMajor: number, targetMinor: number): boolean {
+    return isModelFamilyVersionGTE(model, 'gemini-nano-banana-', targetMajor, targetMinor);
+}
+
 /** Qwen writes minor versions after a dot (`qwen3.5`); a dash starts the size (`qwen3-235b`), not a minor version. */
 export function isQwenVersionGte(model: string, targetMajor: number, targetMinor: number): boolean {
     const match = model.toLowerCase().match(/qwen(\d+)(?:\.(\d+))?/);

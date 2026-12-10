@@ -61,7 +61,7 @@ export interface IndexedTurn {
 
 export interface HeavyItemSummary {
     turn_index: number;
-    kind: 'tool_result' | 'turn' | 'media';
+    kind: 'tool_result' | 'tool_call' | 'turn' | 'media';
     call_id?: string;
     tool_name?: string;
     role: IndexedTurn['role'];
@@ -102,6 +102,11 @@ export type SplitToolPairPolicy = 'expand' | 'reject';
 export type ConversationEditOp =
     | {
           op: 'replace_tool_result';
+          call_id: string;
+          replacement: string;
+      }
+    | {
+          op: 'replace_tool_input';
           call_id: string;
           replacement: string;
       }
