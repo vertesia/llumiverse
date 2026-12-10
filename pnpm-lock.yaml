@@ -338,7 +338,7 @@ importers:
         specifier: ^3.8.0
         version: 3.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@huggingface/inference':
-        specifier: ^4.14.0
+        specifier: ^4.14.1
         version: 4.14.2
       '@llumiverse/common':
         specifier: workspace:*
