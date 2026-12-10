@@ -653,7 +653,10 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
                     ...(isNanoBanana3OrLater && { '8K': '8K' }),
                 },
                 default: '1K',
-                description: 'Size of generated images',
+                description: isNanoBanana3OrLater
+                    ? 'Size of generated images. For the upscale task it is a factor of the input size instead: ' +
+                      '2K doubles each side and 4K quadruples it; 1K is not accepted'
+                    : 'Size of generated images',
             });
         }
 
@@ -695,8 +698,9 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
                         'Layered SVG': 'SVG_LAYERING',
                     },
                     description:
-                        'Upscale the input images to 2K, 4K or 8K without a text prompt, or generate an editable ' +
-                        'layered SVG with a PNG preview. Unset generates or edits images from the prompt',
+                        'Upscale the input images, by the factor the size sets, from a message that holds only ' +
+                        'the images and no text, or generate an editable layered SVG with a PNG preview. Unset ' +
+                        'generates or edits images from the prompt',
                 },
             );
         }
