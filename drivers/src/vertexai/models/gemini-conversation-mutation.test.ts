@@ -13,7 +13,7 @@
  * Fix: use a local `payloadContents` variable so the caller's conversation is never mutated.
  */
 
-import { FinishReason } from '@google/genai';
+import { type Content, FinishReason } from '@google/genai';
 import {
     type DataSource,
     type ExecutionOptions,
@@ -678,9 +678,66 @@ describe('Nano Banana image requests', () => {
             responseModalities: ['TEXT', 'IMAGE'],
             imageConfig: { task: 'SVG_LAYERING' },
         });
-        expect(nanoBanana3Config({ image_task: 'UPSCALE', image_size: '4K' })).toMatchObject({
-            responseModalities: ['TEXT', 'IMAGE'],
-            imageConfig: { task: 'UPSCALE', imageSize: '4K' },
+    });
+
+    describe('upscale task', () => {
+        const image = { inlineData: { mimeType: 'image/jpeg', data: 'aW1hZ2U=' } };
+        const storedImage = { fileData: { mimeType: 'image/png', fileUri: 'gs://bucket/input.png' } };
+        const withTask = (contents: Content[], image_task: VertexAIGeminiOptions['image_task']) =>
+            getGeminiPayload(
+                {
+                    model: 'gemini-nano-banana-3',
+                    model_options: { _option_id: 'vertexai-gemini', image_task, image_size: '4K' },
+                },
+                { contents },
+            );
+        const upscale = (contents: Content[]) => withTask(contents, 'UPSCALE');
+
+        it.each<[string, Content[]]>([
+            ['one image', [{ role: 'user', parts: [image] }]],
+            ['several images, inline and stored', [{ role: 'user', parts: [image, storedImage] }]],
+            ['blank text beside the image', [{ role: 'user', parts: [image, { text: ' \n' }] }]],
+            [
+                'wording in earlier messages only',
+                [
+                    { role: 'user', parts: [{ text: 'Draw a banana.' }] },
+                    { role: 'model', parts: [{ text: 'Here it is.' }, image] },
+                    { role: 'user', parts: [image] },
+                ],
+            ],
+        ])('sends %s', (_name, contents) => {
+            const payload = upscale(contents);
+            expect(payload.config?.imageConfig).toMatchObject({ task: 'UPSCALE', imageSize: '4K' });
+            expect(payload.contents).toEqual(contents);
+        });
+
+        it.each<[string, Content[], RegExp]>([
+            ['text beside the image', [{ role: 'user', parts: [image, { text: 'Upscale this.' }] }], /images only/],
+            ['text and no image', [{ role: 'user', parts: [{ text: 'Upscale.' }] }], /images only/],
+            ['no image', [{ role: 'user', parts: [{ text: ' ' }] }], /at least one image/],
+            [
+                'an image in an earlier message only',
+                [
+                    { role: 'user', parts: [image] },
+                    { role: 'model', parts: [image] },
+                    { role: 'user', parts: [] },
+                ],
+                /at least one image/,
+            ],
+            [
+                'a file that is not an image',
+                [{ role: 'user', parts: [{ inlineData: { mimeType: 'application/pdf', data: 'cGRm' } }] }],
+                /at least one image/,
+            ],
+            ['no message', [], /at least one image/],
+        ])('rejects %s before sending', (_name, contents, message) => {
+            expect(() => upscale(contents)).toThrow(message);
+        });
+
+        it('leaves other tasks alone', () => {
+            const contents = [{ role: 'user', parts: [{ text: 'Draw a banana.' }] }];
+            expect(withTask(contents, 'SVG_LAYERING').config?.imageConfig).toMatchObject({ task: 'SVG_LAYERING' });
+            expect(withTask(contents, undefined).contents).toEqual(contents);
         });
     });
 

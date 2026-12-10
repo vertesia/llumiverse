@@ -392,6 +392,7 @@ export function getGeminiPayload(
     if (isNanoBanana) {
         logModelOptionException(logger, options.model, model_options, ['temperature', 'top_p'], 'nano_banana_sampling');
     }
+    if (model_options?.image_task === 'UPSCALE') assertUpscaleInput(payloadContents);
     const thinkingConfig = geminiThinkingConfig(options, logger);
     const mediaResolution = geminiRequestMediaResolution(model_options?.media_resolution);
     if (model_options?.media_resolution === 'ultra_high') {
@@ -969,6 +970,24 @@ function withUltraHighImageResolution(contents: Content[]): Content[] {
         ...content,
         parts: content.parts?.map((part) => (isImage(part) ? { ...part, mediaResolution } : part)),
     }));
+}
+
+/**
+ * Exception to letting the provider validate: an upscale takes the images of the last message and nothing
+ * else, and the provider answers a message that also holds wording, or holds no image, with "Request contains
+ * an invalid argument", which does not say what to change. Nothing is dropped or rewritten; the request fails
+ * here with the reason instead. Wording in earlier messages is history the upscale does not use, and the provider
+ * accepts it, so only the last message is checked.
+ * https://docs.cloud.google.com/gemini/platform/models/capabilities/upscale-images
+ */
+function assertUpscaleInput(contents: Content[] | undefined): void {
+    const parts = contents?.at(-1)?.parts ?? [];
+    if (parts.some((part) => part.text?.trim())) {
+        throw new Error('The UPSCALE image task takes images only: remove the text from the message to upscale');
+    }
+    if (!parts.some((part) => (part.inlineData ?? part.fileData)?.mimeType?.startsWith('image/'))) {
+        throw new Error('The UPSCALE image task needs at least one image to upscale');
+    }
 }
 
 /** Custom dimensions travel as `<width>x<height>` in `imageConfig.imageSize`, the field that also takes a size tier. */
