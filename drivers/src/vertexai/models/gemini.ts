@@ -976,7 +976,9 @@ function withUltraHighImageResolution(contents: Content[]): Content[] {
  * Exception to letting the provider validate: an upscale takes the images of the last message and nothing
  * else, and the provider answers a message that also holds wording, or holds no image, with "Request contains
  * an invalid argument", which does not say what to change. Nothing is dropped or rewritten; the request fails
- * here with the reason instead. Wording in earlier messages is accepted, so only the last message is checked.
+ * here with the reason instead. Wording in earlier messages is history the upscale does not use, and the provider
+ * accepts it, so only the last message is checked.
+ * https://docs.cloud.google.com/gemini/platform/models/capabilities/upscale-images
  */
 function assertUpscaleInput(contents: Content[] | undefined): void {
     const parts = contents?.at(-1)?.parts ?? [];
