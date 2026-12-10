@@ -977,6 +977,9 @@ export enum PromptRole {
     /**
      * A mask image for image editing. On Gemini models with binary mask editing (Nano Banana 3 and later) the mask
      * applies to the first image of the user message, white marking the area to edit; further images are references.
+     * The provider takes one PNG mask per message, with the exact pixel size of a fully opaque base image of about
+     * 512x512 to 2K; the result keeps that size, and an output size of 4K or 8K is rejected.
+     * https://docs.cloud.google.com/gemini/platform/models/capabilities/mask-edit-images
      */
     mask = 'mask',
     /**
