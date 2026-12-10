@@ -488,6 +488,35 @@ function getGeminiThinkingOptionItems(model: string, isImageModel = false): Mode
     ];
 }
 
+/**
+ * Input media resolution, for the models that accept it. Every level but the highest is a request setting; the
+ * highest exists only on image parts, on Gemini 3.0 and later.
+ *
+ * Checked against the provider: Gemini 3 Pro Image rejects the setting, and the embedding and live models are not
+ * generateContent models that read media this way.
+ */
+function geminiMediaResolutionOptions(model: string): ModelOptionInfoItem[] {
+    if (/gemini-3-pro-image|embedding|live/.test(model)) return [];
+    return [
+        {
+            name: 'media_resolution',
+            type: OptionType.enum,
+            enum: {
+                Low: 'low',
+                Medium: 'medium',
+                High: 'high',
+                ...((model.includes('gemini-nano-banana') || isGeminiModelVersionGte(model, '3.0')) && {
+                    'Ultra high': 'ultra_high',
+                }),
+            },
+            description:
+                'Resolution at which input images, video frames and PDF pages are read. Higher levels read more ' +
+                'detail and use more input tokens. Ultra high applies to images; other media are read at high. ' +
+                'Unset uses the default of the model',
+        },
+    ];
+}
+
 function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInfo {
     if (model.includes('tts')) {
         return {
@@ -558,6 +587,8 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
         ];
 
         const imageOptions: ModelOptionInfoItem[] = [];
+
+        imageOptions.push(...geminiMediaResolutionOptions(model));
 
         // Aspect ratio, person generation, prominent people: 2.5+
         if (isGemini25OrLater) {
@@ -733,6 +764,8 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
         description: 'The seed for the generation, useful for reproducibility',
     };
 
+    const mediaResolutionOptions = geminiMediaResolutionOptions(model);
+
     if (isGeminiModelVersionGte(model, '3.0')) {
         const serviceTierOptions: ModelOptionInfoItem[] = isFlexSupportedGeminiModel(model)
             ? [
@@ -751,6 +784,7 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
                 ...max_tokens,
                 ...commonOptions,
                 seedOption,
+                ...mediaResolutionOptions,
                 ...getGeminiThinkingOptionItems(model),
                 ...serviceTierOptions,
             ],
@@ -813,13 +847,13 @@ function getGeminiOptions(model: string, option?: ModelOptions): ModelOptionsInf
 
         return {
             _option_id: 'vertexai-gemini',
-            options: [...max_tokens, ...commonOptions, seedOption, ...geminiThinkingOptions],
+            options: [...max_tokens, ...commonOptions, seedOption, ...mediaResolutionOptions, ...geminiThinkingOptions],
         };
     }
 
     return {
         _option_id: 'vertexai-gemini',
-        options: [...max_tokens, ...commonOptions, seedOption],
+        options: [...max_tokens, ...commonOptions, seedOption, ...mediaResolutionOptions],
     };
 }
 

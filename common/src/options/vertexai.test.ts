@@ -557,6 +557,60 @@ describe('Vertex OpenAI GPT limits', () => {
     });
 });
 
+describe('Gemini media resolution option', () => {
+    const levels = (model: string) => {
+        const option = getVertexAiOptions(`publishers/google/models/${model}`).options.find(
+            (item) => item.name === 'media_resolution',
+        );
+        return option?.type === 'enum' ? Object.values(option.enum) : undefined;
+    };
+
+    it.each([
+        'gemini-3-flash-preview',
+        'gemini-3.1-pro-preview',
+        'gemini-3.5-flash',
+        'gemini-3.1-flash-image',
+        'gemini-3.1-flash-lite-image',
+        'gemini-nano-banana-2.1',
+        'gemini-nano-banana-3',
+        // Later generations inherit the newest known behaviour.
+        'gemini-4-flash',
+        'gemini-4-flash-image',
+        'gemini-nano-banana-4',
+    ])('offers every level for %s', (model) => {
+        expect(levels(model)).toEqual(['low', 'medium', 'high', 'ultra_high']);
+    });
+
+    // Per-part resolution, the only way to ask for the highest level, starts with Gemini 3.0.
+    it.each(['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite', 'gemini-2.5-flash-image'])(
+        'offers the request-wide levels for %s',
+        (model) => {
+            expect(levels(model)).toEqual(['low', 'medium', 'high']);
+        },
+    );
+
+    it.each([
+        'gemini-3-pro-image',
+        'gemini-3-pro-image-preview',
+        'gemini-3.5-transcribe',
+        'gemini-2.5-flash-tts',
+        'gemini-3.8-flash-lite-tts',
+        'gemini-embedding-2',
+        'gemini-live-2.5-flash-native-audio',
+        'gemini-3.5-live-translate-preview',
+        'gemini-omni-1.2-flash',
+    ])('is not offered for %s', (model) => {
+        expect(levels(model)).toBeUndefined();
+    });
+
+    it('names no default, so an unset option leaves the choice to the model', () => {
+        const option = getVertexAiOptions('publishers/google/models/gemini-nano-banana-3').options.find(
+            (item) => item.name === 'media_resolution',
+        );
+        expect(option).not.toHaveProperty('default');
+    });
+});
+
 describe('Nano Banana 3 image options', () => {
     const NEW_OPTIONS = ['image_width', 'image_height', 'image_background', 'image_task'];
     const enumValues = (model: string, name: string) => {

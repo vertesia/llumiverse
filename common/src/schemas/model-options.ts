@@ -611,6 +611,14 @@ export const VertexAIGeminiOptionsSchema = z
         transcription_diarization: z.boolean().optional(),
         transcription_word_timestamps: z.boolean().optional(),
         transcription_vocabulary: z.array(z.string()).optional(),
+        media_resolution: z
+            .enum(['low', 'medium', 'high', 'ultra_high'])
+            .meta({
+                description:
+                    'Resolution at which input images, video frames and PDF pages are read. Higher levels use ' +
+                    'more input tokens. ultra_high applies to images; other media are read at high.',
+            })
+            .optional(),
         image_aspect_ratio: z
             .enum(['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9', '1:4', '4:1', '4:5', '5:4', '1:8', '8:1'])
             .optional(),
