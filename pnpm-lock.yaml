@@ -347,8 +347,8 @@ importers:
         specifier: workspace:*
         version: link:../core
       '@mistralai/mistralai':
-        specifier: ^3.5.0
-        version: 3.5.0(@aws-sdk/client-s3@3.1180.0)(@azure/identity@4.14.1)(@azure/storage-blob@12.27.0)(@opentelemetry/api@1.9.1)
+        specifier: ^4.0.0
+        version: 4.1.0(@aws-sdk/client-s3@3.1180.0)(@azure/identity@4.14.1)(@azure/storage-blob@12.27.0)(@opentelemetry/api@1.9.1)
       '@openrouter/sdk':
         specifier: ^1.5.160
         version: 1.5.184
@@ -788,8 +788,8 @@ packages:
   '@js-sdsl/ordered-map@4.4.2':
     resolution: {integrity: sha512-iUKgm52T8HOE/makSxjqoWhe95ZJA1/G1sYsGev2JDKUSS14KAgg1LHb+Ba+IPow0xflbnSkOsZcO08C7w1gYw==}
 
-  '@mistralai/mistralai@3.5.0':
-    resolution: {integrity: sha512-8nwJc1lySdkEWETw1Y4jOCAfFkzWQecZ12L3DYs+87G0/KcG+k/+r/CWLHPj8zL2vNigj8SCZQDRM9/ZoUaD0g==}
+  '@mistralai/mistralai@4.1.0':
+    resolution: {integrity: sha512-07Ys68l6MtnTZrfJzyh1PIFdUz7hZkUeNGhljmIIYZCwSHVzyDrfW0KOPMiPvLf7J60sWmjKhH1Tvb29M9O7uw==}
     peerDependencies:
       '@aws-sdk/client-s3': ^3.300.0
       '@azure/identity': ^4.0.0
@@ -3106,7 +3106,7 @@ snapshots:
 
   '@js-sdsl/ordered-map@4.4.2': {}
 
-  '@mistralai/mistralai@3.5.0(@aws-sdk/client-s3@3.1180.0)(@azure/identity@4.14.1)(@azure/storage-blob@12.27.0)(@opentelemetry/api@1.9.1)':
+  '@mistralai/mistralai@4.1.0(@aws-sdk/client-s3@3.1180.0)(@azure/identity@4.14.1)(@azure/storage-blob@12.27.0)(@opentelemetry/api@1.9.1)':
     dependencies:
       '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7)
       '@opentelemetry/semantic-conventions': 1.43.0
