@@ -12,6 +12,7 @@ import { type DataSource, type PromptOptions, PromptRole, type PromptSegment } f
 import { describe, expect, it, vi } from 'vitest';
 import {
     convertResponseItemsToChatMessages,
+    formatOpenAIDebugPrompt,
     formatOpenAILikeMultimodalPrompt,
     omitUnreadableToolOutputParts,
 } from './openai_format.js';
@@ -314,5 +315,262 @@ describe('omitUnreadableToolOutputParts', () => {
         expect(omitUnreadableToolOutputParts(items, 'openai_responses', 'gpt-5.6', { provider: 'openai' })[0]).toBe(
             items[0],
         );
+    });
+});
+
+describe('formatOpenAILikeMultimodalPrompt - audio input', () => {
+    function userSegment(files: DataSource[], content = 'What is said?'): PromptSegment {
+        return { role: PromptRole.user, content, files } as PromptSegment;
+    }
+    function options(model: string, provider = 'openai'): PromptOptions & { provider: string } {
+        return { model, provider } as PromptOptions & { provider: string };
+    }
+
+    it('sends an audio file to GPT-6.3 Astra as an input_audio data URL in a user message', async () => {
+        const prompt = await formatOpenAILikeMultimodalPrompt(
+            [userSegment([source('call.mp3', 'audio/mpeg')])],
+            options('gpt-6.3-astra'),
+        );
+        expect(prompt).toEqual([
+            {
+                type: 'message',
+                role: 'user',
+                content: [
+                    { type: 'input_audio', audio_url: 'data:audio/mpeg;base64,AQID' },
+                    { type: 'input_text', text: 'What is said?' },
+                ],
+            },
+        ]);
+    });
+
+    it.each([
+        ['audio/x-wav', 'audio/wav'],
+        ['audio/mp3', 'audio/mpeg'],
+        ['audio/x-m4a', 'audio/mp4'],
+        ['audio/webm', 'audio/webm'],
+        ['AUDIO/OGG; codecs=opus', 'audio/ogg'],
+    ])('writes %s as the documented %s', async (mimeType, documented) => {
+        const prompt = await formatOpenAILikeMultimodalPrompt(
+            [userSegment([source('clip', mimeType)])],
+            options('gpt-6.3-astra'),
+        );
+        expect(JSON.stringify(prompt)).toContain(`"audio_url":"data:${documented};base64,AQID"`);
+    });
+
+    it.each(['gpt-6.4-astra', 'gpt-7-astra'])('sends audio to the later generation %s', async (model) => {
+        const prompt = await formatOpenAILikeMultimodalPrompt(
+            [userSegment([source('call.wav', 'audio/wav')])],
+            options(model),
+        );
+        expect(JSON.stringify(prompt)).toContain('"type":"input_audio"');
+    });
+
+    it('sends audio for the model family on an OpenAI-compatible Responses endpoint, which validates it', async () => {
+        const prompt = await formatOpenAILikeMultimodalPrompt(
+            [userSegment([source('call.wav', 'audio/wav')])],
+            options('gpt-6.3-astra', 'openai_compatible'),
+        );
+        expect(JSON.stringify(prompt)).toContain('"type":"input_audio"');
+    });
+
+    it.each([
+        ['gpt-6.2-astra', 'openai'],
+        ['gpt-6.3-terra', 'openai'],
+        ['gpt-5.6', 'openai'],
+        ['gpt-6.2-astra', 'openai_compatible'],
+        ['gpt-6.3-astra', 'azure_openai'],
+        ['gpt-6.3-astra', 'azure_foundry'],
+    ])('skips the audio file for %s on %s, as before, and logs it', async (model, provider) => {
+        const audio = source('call.wav', 'audio/wav');
+        const logger = { warn: vi.fn() };
+        const prompt = await formatOpenAILikeMultimodalPrompt([userSegment([audio])], {
+            ...options(model, provider),
+            logger,
+        });
+        expect(prompt).toEqual([
+            { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'What is said?' }] },
+        ]);
+        expect(audio.getStream).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledWith(
+            {
+                file_index: 0,
+                mime_type: 'audio/wav',
+                model,
+                provider,
+                role: PromptRole.user,
+                reason: 'audio input is not known for this model and provider on the Responses API',
+            },
+            'Audio attachment not sent to the Responses API',
+        );
+    });
+
+    it('rejects and cancels the stream when the caller aborts while the audio source starts opening', async () => {
+        const controller = new AbortController();
+        const cancel = vi.fn();
+        const audio = {
+            ...source('call.wav', 'audio/wav'),
+            getStream: vi.fn(async () => {
+                controller.abort(new Error('caller aborted'));
+                return new ReadableStream<Uint8Array>({ cancel });
+            }),
+        } as DataSource;
+        await expect(
+            formatOpenAILikeMultimodalPrompt([userSegment([audio])], {
+                ...options('gpt-6.3-astra'),
+                signal: controller.signal,
+            }),
+        ).rejects.toThrow('caller aborted');
+        await vi.waitFor(() => expect(cancel).toHaveBeenCalled());
+    });
+
+    it('stops waiting for an audio source that never opens when the caller aborts', async () => {
+        const controller = new AbortController();
+        let resolveStream: (stream: ReadableStream<Uint8Array>) => void = () => {};
+        const cancel = vi.fn();
+        const audio = {
+            ...source('call.wav', 'audio/wav'),
+            getStream: vi.fn(() => new Promise<ReadableStream<Uint8Array>>((resolve) => (resolveStream = resolve))),
+        } as DataSource;
+        const formatting = formatOpenAILikeMultimodalPrompt([userSegment([audio])], {
+            ...options('gpt-6.3-astra'),
+            signal: controller.signal,
+        });
+        await vi.waitFor(() => expect(audio.getStream).toHaveBeenCalled());
+        controller.abort(new Error('caller aborted'));
+        await expect(formatting).rejects.toThrow('caller aborted');
+
+        // A stream that arrives after the abort is cancelled rather than left open.
+        resolveStream(new ReadableStream({ cancel }));
+        await vi.waitFor(() => expect(cancel).toHaveBeenCalled());
+    });
+
+    it('sets no local size limit, and recognises a routing variant', async () => {
+        // 44 MiB of WAV is over OpenAI's documented 50 MiB data URL limit; the endpoint, not llumiverse, enforces it.
+        const chunk = new Uint8Array(4 * 1024 * 1024);
+        const large = (): DataSource =>
+            ({
+                ...source('long.wav', 'audio/wav'),
+                getStream: vi.fn(async () => {
+                    let sent = 0;
+                    return new ReadableStream<Uint8Array>({
+                        pull(controller) {
+                            if (sent++ === 11) controller.close();
+                            else controller.enqueue(chunk);
+                        },
+                    });
+                }),
+            }) as DataSource;
+        const direct = await formatOpenAILikeMultimodalPrompt([userSegment([large()])], options('gpt-6.3-astra'));
+        expect((direct[0] as { content: Array<{ type: string }> }).content[0].type).toBe('input_audio');
+        const model = 'openai/gpt-6.3-astra:nitro';
+        const compatible = await formatOpenAILikeMultimodalPrompt(
+            [userSegment([large()])],
+            options(model, 'openai_compatible'),
+        );
+        const part = (compatible[0] as { content: Array<{ type: string; audio_url?: string }> }).content[0];
+        expect(part.type).toBe('input_audio');
+        expect(part.audio_url?.length).toBeGreaterThan(50 * 1024 * 1024);
+    });
+
+    it('cancels the audio read when the caller aborts', async () => {
+        const controller = new AbortController();
+        let cancelled = false;
+        const audio = {
+            ...source('call.wav', 'audio/wav'),
+            getStream: vi.fn().mockResolvedValue(
+                new ReadableStream({
+                    pull(streamController) {
+                        streamController.enqueue(new Uint8Array([1, 2, 3]));
+                        controller.abort(new Error('caller aborted'));
+                    },
+                    cancel() {
+                        cancelled = true;
+                    },
+                }),
+            ),
+        } as DataSource;
+        await expect(
+            formatOpenAILikeMultimodalPrompt([userSegment([audio])], {
+                ...options('gpt-6.3-astra'),
+                signal: controller.signal,
+            }),
+        ).rejects.toThrow('caller aborted');
+        expect(cancelled).toBe(true);
+    });
+
+    it('judges a deployment by its source model', async () => {
+        const prompt = await formatOpenAILikeMultimodalPrompt([userSegment([source('call.wav', 'audio/wav')])], {
+            ...options('my-deployment'),
+            attachmentModel: 'gpt-6.3-astra',
+        });
+        expect(JSON.stringify(prompt)).toContain('"type":"input_audio"');
+    });
+
+    it('keeps audio out of assistant messages', async () => {
+        const audio = source('reply.wav', 'audio/wav');
+        const logger = { warn: vi.fn() };
+        const prompt = await formatOpenAILikeMultimodalPrompt(
+            [{ role: PromptRole.assistant, content: 'Done.', files: [audio] } as PromptSegment],
+            { ...options('gpt-6.3-astra'), logger },
+        );
+        expect(logger.warn).toHaveBeenCalledWith(
+            expect.objectContaining({ reason: 'audio input is accepted only in user messages' }),
+            'Audio attachment not sent to the Responses API',
+        );
+        expect(prompt).toEqual([
+            { type: 'message', role: 'assistant', content: [{ type: 'input_text', text: 'Done.' }] },
+        ]);
+        expect(audio.getStream).not.toHaveBeenCalled();
+    });
+
+    it('rejects raw PCM, which needs a sample rate the file does not carry', async () => {
+        await expect(
+            formatOpenAILikeMultimodalPrompt(
+                [userSegment([source('call.pcm', 'audio/pcm')])],
+                options('gpt-6.3-astra'),
+            ),
+        ).rejects.toThrow('raw PCM needs a sample rate');
+    });
+
+    it.each(['data:audio/wav;base64,', 'DATA:AUDIO/WAV;BASE64,'])(
+        'omits the audio of a debug prompt message that also holds a video reference (%s)',
+        (prefix) => {
+            const payload = 'QUJD'.repeat(1000);
+            const video = { type: 'input_video_reference', video_id: 'video_1' };
+            const prompt = [
+                {
+                    type: 'message',
+                    role: 'user',
+                    content: [
+                        { type: 'input_audio', audio_url: `${prefix}${payload}` },
+                        video,
+                        { type: 'input_text', text: 'Hi' },
+                    ],
+                },
+            ] as unknown as Parameters<typeof formatOpenAIDebugPrompt>[0];
+            const [message] = formatOpenAIDebugPrompt(prompt) as unknown as Array<{ content: unknown[] }>;
+            expect(JSON.stringify(message)).not.toContain('QUJD');
+            expect(message.content[0]).toEqual({ type: 'input_audio', audio_url: '[audio omitted]' });
+            expect(message.content[1]).toEqual(video);
+            expect(message.content[2]).toEqual({ type: 'input_text', text: 'Hi' });
+        },
+    );
+
+    it('omits the audio data URL in the debug prompt', async () => {
+        const prompt = await formatOpenAILikeMultimodalPrompt(
+            [
+                userSegment([
+                    source(
+                        'call.wav',
+                        'audio/wav',
+                        Array.from({ length: 3000 }, (_, i) => i % 256),
+                    ),
+                ]),
+            ],
+            options('gpt-6.3-astra'),
+        );
+        const debug = JSON.stringify(formatOpenAIDebugPrompt(prompt));
+        expect(debug).toContain('{"type":"input_audio","audio_url":"[audio omitted]"}');
+        expect(debug).not.toContain('base64');
     });
 });

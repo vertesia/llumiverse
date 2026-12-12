@@ -603,7 +603,7 @@ export class DefaultCompletionStream<PromptT = unknown> extends ManagedCompletio
             // that partial completion so server-side failed-call telemetry records the tokens
             // that were actually billed even though no canonical conversation can be finalized.
             if (resultTokens !== undefined) {
-                this.completion = {
+                this.completion = stripAudioFromCompletion({
                     result: accumulatedResults,
                     prompt: this.driver.formatDebugPrompt(this.prompt),
                     execution_time: Date.now() - start,
@@ -611,7 +611,7 @@ export class DefaultCompletionStream<PromptT = unknown> extends ManagedCompletio
                     service_tier: serviceTier,
                     finish_reason,
                     chunks: this.chunks,
-                };
+                });
             }
             // Don't wrap if already a LlumiverseError
             if (LlumiverseError.isLlumiverseError(error)) {

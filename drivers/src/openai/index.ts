@@ -68,7 +68,12 @@ import { mergeOpenAIExtraBody, type OpenAIExtraBody } from './extra_body.js';
 import { canStreamImage, imageDataUrl, imageRequest } from './images.js';
 import { logOpenAIInputTransformations } from './input-transformations.js';
 import { OpenAICompatibleDriverBase } from './openai_compatible.js';
-import { formatOpenAILikeMultimodalPrompt, getImageMasks, omitUnreadableToolOutputParts } from './openai_format.js';
+import {
+    formatOpenAIDebugPrompt,
+    formatOpenAILikeMultimodalPrompt,
+    getImageMasks,
+    omitUnreadableToolOutputParts,
+} from './openai_format.js';
 import { openAIResponsesContextManagement, trimOpenAIConversationToCompaction } from './responses-compaction.js';
 import { formatOpenAISchema } from './schema.js';
 import {
@@ -221,8 +226,8 @@ function withOpenAIPromptCacheBreakpoint(item: EasyInputMessage): EasyInputMessa
 }
 
 /**
- * The user message that holds the source a keyed prompt reuses across calls: the last one carrying an image or a file
- * before the final message, else the first one after the instructions.
+ * The user message that holds the source a keyed prompt reuses across calls: the last one carrying an image, a file
+ * or audio before the final message, else the first one after the instructions.
  */
 function openAIPromptCacheSourceIndex(input: ResponseInputItem[], instructionsEnd: number): number {
     for (let index = input.length - 2; index > instructionsEnd; index--) {
@@ -232,7 +237,9 @@ function openAIPromptCacheSourceIndex(input: ResponseInputItem[], instructionsEn
             item.role === 'user' &&
             'content' in item &&
             Array.isArray(item.content) &&
-            item.content.some((part) => part.type === 'input_image' || part.type === 'input_file')
+            item.content.some(
+                (part) => part.type === 'input_image' || part.type === 'input_file' || part.type === 'input_audio',
+            )
         ) {
             return index;
         }
@@ -249,8 +256,8 @@ function openAIPromptCacheSourceIndex(input: ResponseInputItem[], instructionsEn
  *   the growing history.
  * - A single prompt writes only what a later request can reuse: explicit mode with a breakpoint after the leading
  *   system/developer block (instructions and tools shared by every call of an interaction), and, when the caller sets
- *   `prompt_cache_key` to reuse a source across calls, after the source: the last user message with an image or a
- *   file before the final message, else the first user message, which precedes the task that changes between those
+ *   `prompt_cache_key` to reuse a source across calls, after the source: the last user message with an image, a
+ *   file or audio before the final message, else the first user message, which precedes the task that changes between those
  *   calls. Implicit mode would write the single-use suffix of every call at the cache-write rate. A keyed prompt with
  *   no separate source keeps implicit mode, so an identical request reads the whole prompt.
  *
@@ -822,6 +829,11 @@ export abstract class OpenAIResponsesDriverBase extends OpenAICompatibleDriverBa
     abstract service: OpenAI | AzureOpenAI;
     private readonly responsesProtocol: OpenAIResponsesProtocol;
 
+    /** The prompt with inline image, file and audio data truncated, safe to log or keep with a failed completion. */
+    override formatDebugPrompt(prompt: ResponseInputItem[]): ResponseInputItem[] {
+        return formatOpenAIDebugPrompt(prompt);
+    }
+
     protected isFileAudioModel(model: string): boolean {
         return (
             [Providers.openai, Providers.azure_foundry, Providers.openai_compatible].includes(this.provider) &&
@@ -874,7 +886,11 @@ export abstract class OpenAIResponsesDriverBase extends OpenAICompatibleDriverBa
         );
     }
 
-    protected async formatPrompt(segments: PromptSegment[], options: PromptOptions): Promise<ResponseInputItem[]> {
+    protected async formatPrompt(
+        segments: PromptSegment[],
+        options: PromptOptions,
+        signal?: AbortSignal,
+    ): Promise<ResponseInputItem[]> {
         if (this.isImageModel(options.model)) {
             return formatOpenAILikeMultimodalPrompt(segments, {
                 ...options,
@@ -882,7 +898,7 @@ export abstract class OpenAIResponsesDriverBase extends OpenAICompatibleDriverBa
                 result_schema: undefined,
             });
         }
-        return formatOpenAIResponsesPrompt(this, segments, options);
+        return formatOpenAIResponsesPrompt(this, segments, options, signal);
     }
 
     /** @internal Resolve the model identifier sent to the Responses transport. */
@@ -1353,6 +1369,7 @@ export function formatOpenAIResponsesPrompt(
         Partial<Pick<OpenAIResponsesContext, 'logger'>>,
     segments: PromptSegment[],
     options: PromptOptions,
+    signal?: AbortSignal,
 ): Promise<ResponseInputItem[]> {
     const schemaSuffix = options.prompt_cache_schema_suffix === true && !!options.result_schema;
     const nativeSchemaOnly =
@@ -1365,6 +1382,7 @@ export function formatOpenAIResponsesPrompt(
         provider: context.provider,
         result_schema: resultSchema,
         resultSchemaPosition: schemaSuffix ? 'suffix' : undefined,
+        signal,
     });
 }
 

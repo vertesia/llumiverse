@@ -371,8 +371,8 @@ importers:
         specifier: ^0.2.1
         version: 0.2.1
       openai:
-        specifier: 7.69.0
-        version: 7.69.0(@aws-sdk/credential-provider-node@3.972.101)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.4)(undici@7.30.2)(ws@8.23.1)(zod@4.6.7)
+        specifier: 7.73.0
+        version: 7.73.0(@aws-sdk/credential-provider-node@3.972.101)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.4)(undici@7.30.2)(ws@8.23.1)(zod@4.6.7)
       replicate:
         specifier: ^1.4.0
         version: 1.4.0
@@ -2027,8 +2027,8 @@ packages:
     resolution: {integrity: sha512-++Zlftm0kVLPmzC06t6epuWmcRMDbI4z5P3NNX979WA/k23+NtSOynEGzsVfZwguKw2mi5umVgnBlJQMwRz4Pg==}
     engines: {node: '>=20'}
 
-  openai@7.69.0:
-    resolution: {integrity: sha512-zFuA6A69+xt/V+y2GKjDjT8hIX4Rtlem+uWvVoQQnbaUwOpWqh8dVwzF+P15ca4uG7mo73jCiSMkWEx1c2lYsg==}
+  openai@7.73.0:
+    resolution: {integrity: sha512-Tf1CCqiqCPKcBH+jImoXRZZWvBDX1g2Y6+V1+MFlI604IYbV7U5qHc2Aad7Vew/FXBsVNbRdF8Uk/c9DmjF1tA==}
     engines: {node: '>=22.0.0'}
     peerDependencies:
       '@aws-sdk/credential-provider-node': '>=3.972.0 <4'
@@ -2869,7 +2869,7 @@ snapshots:
       '@azure/storage-blob': 12.27.0
       '@opentelemetry/api': 1.9.1
       https-proxy-agent: 9.1.0
-      openai: 7.69.0(@aws-sdk/credential-provider-node@3.972.101)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.4)(undici@7.30.2)(ws@8.23.1)(zod@4.6.7)
+      openai: 7.73.0(@aws-sdk/credential-provider-node@3.972.101)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.4)(undici@7.30.2)(ws@8.23.1)(zod@4.6.7)
       tslib: 2.8.1
       ws: 8.23.1
     transitivePeerDependencies:
@@ -4280,7 +4280,7 @@ snapshots:
       powershell-utils: 0.2.1
       wsl-utils: 1.0.1
 
-  openai@7.69.0(@aws-sdk/credential-provider-node@3.972.101)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.4)(undici@7.30.2)(ws@8.23.1)(zod@4.6.7):
+  openai@7.73.0(@aws-sdk/credential-provider-node@3.972.101)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.4)(undici@7.30.2)(ws@8.23.1)(zod@4.6.7):
     optionalDependencies:
       '@aws-sdk/credential-provider-node': 3.972.101
       '@smithy/hash-node': 4.4.6

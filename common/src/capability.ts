@@ -1,5 +1,5 @@
-import { isModelDirectoryEmbedding, resolveModelProfile } from './model-directory.js';
-import { isGeminiOmniVideoModel } from './options/version-parsing.js';
+import { isModelDirectoryEmbedding, normalizeSourceModelId, resolveModelProfile } from './model-directory.js';
+import { isGeminiOmniVideoModel, isOpenAIGptAstraModel, isOpenAIGptVersionGTE } from './options/version-parsing.js';
 import type { ModelCapabilities, ModelModalities, Providers } from './types.js';
 
 const CHAT_COMPLETIONS_PROVIDERS: readonly string[] = ['openai_compatible', 'openrouter', 'groq', 'togetherai'];
@@ -13,6 +13,28 @@ export function canSendInputModality(provider: Providers | string, modality: str
     if (modality === 'video') return !CHAT_COMPLETIONS_PROVIDERS.includes(provider);
     if (modality === 'audio') return provider !== 'openrouter';
     return true;
+}
+
+/**
+ * Whether a model belongs to the family that takes `input_audio` parts in user messages on the Responses API.
+ *
+ * OpenAI added audio input to the Responses API with GPT-6.3 Astra on 2026-12-11, and documents it for that model
+ * only: https://developers.openai.com/api/docs/changelog and
+ * https://developers.openai.com/api/docs/guides/audio-understanding. Later Astra generations inherit it. Earlier GPT-6
+ * models and the other GPT-6 tiers are not documented to take audio.
+ */
+export function isResponsesAudioInputModel(model: string): boolean {
+    // Judged on the source model: a routing variant such as `:nitro` serves the same model.
+    const name = normalizeSourceModelId(model);
+    return isOpenAIGptVersionGTE(name, 6, 3) && isOpenAIGptAstraModel(name);
+}
+
+/**
+ * Whether a provider is known to take audio input for a model, for discovery. Only OpenAI's own API is covered:
+ * Azure OpenAI and the other hosts of the model have not documented it.
+ */
+export function supportsResponsesAudioInput(model: string, provider: Providers | string): boolean {
+    return provider === 'openai' && isResponsesAudioInputModel(model);
 }
 
 export function getModelCapabilities(model: string, provider: Providers): ModelCapabilities {
@@ -43,6 +65,7 @@ export function getModelCapabilities(model: string, provider: Providers): ModelC
             ...capabilities.input,
             ...(sendsVideo ? {} : { video: false }),
             ...(sendsAudio ? {} : { audio: false }),
+            ...(supportsResponsesAudioInput(model, provider) ? { audio: true } : {}),
         },
         output: {
             ...capabilities.output,

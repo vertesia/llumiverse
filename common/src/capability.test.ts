@@ -3,7 +3,9 @@ import {
     getModelCapabilities,
     isDedicatedInferenceModel,
     isEmbeddingModel,
+    isResponsesAudioInputModel,
     supportsDecisions,
+    supportsResponsesAudioInput,
     supportsToolUse,
 } from './capability.js';
 import { Providers } from './types.js';
@@ -192,4 +194,36 @@ describe('decision support', () => {
         expect(supportsDecisions('gpt-6-luna', Providers.azure_openai)).toBe(false);
         expect(supportsDecisions('openai/gpt-6-luna', Providers.openrouter)).toBe(false);
     });
+});
+
+describe('Responses audio input', () => {
+    it.each([
+        'gpt-6.3-astra',
+        'gpt-6.3-astra-2026-12-11',
+        'gpt-6.4-astra',
+        'gpt-7-astra',
+        'gpt-7.1-astra',
+        'openai/gpt-6.3-astra:nitro',
+    ])('takes audio on OpenAI for %s', (model) => {
+        expect(isResponsesAudioInputModel(model)).toBe(true);
+        expect(supportsResponsesAudioInput(model, Providers.openai)).toBe(true);
+        expect(getModelCapabilities(model, Providers.openai).input.audio).toBe(true);
+    });
+
+    it.each(['gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.3-terra', 'gpt-6.3-luna', 'gpt-6.3', 'gpt-5.6', 'gpt-4o'])(
+        'takes no audio on OpenAI for %s',
+        (model) => {
+            expect(isResponsesAudioInputModel(model)).toBe(false);
+            expect(supportsResponsesAudioInput(model, Providers.openai)).toBe(false);
+            expect(getModelCapabilities(model, Providers.openai).input.audio).toBe(false);
+        },
+    );
+
+    it.each([Providers.azure_openai, Providers.azure_foundry, Providers.openai_compatible, Providers.openrouter])(
+        'leaves %s unchanged for GPT-6.3 Astra',
+        (provider) => {
+            expect(supportsResponsesAudioInput('gpt-6.3-astra', provider)).toBe(false);
+            expect(getModelCapabilities('gpt-6.3-astra', provider).input.audio).toBe(false);
+        },
+    );
 });

@@ -152,6 +152,23 @@ describe('OpenAI prompt-cache layout', () => {
             expect(breakpoints(request.input)).toEqual([0, 2]);
         });
 
+        it('marks the last user message with audio as the source of a keyed prompt', async () => {
+            const recording = {
+                type: 'message' as const,
+                role: 'user' as const,
+                content: [
+                    { type: 'input_audio' as const, audio_url: 'data:audio/wav;base64,call' },
+                    { type: 'input_text' as const, text: 'Call transcript request.' },
+                ],
+            };
+            const request = await send([system, source, recording, task] as Input, {
+                model: 'gpt-6.3-astra',
+                key: 'recording-key',
+            });
+            expect(request.prompt_cache_options).toEqual({ mode: 'explicit' });
+            expect(breakpoints(request.input)).toEqual([0, 2]);
+        });
+
         it('turns caching off for an unkeyed prompt with nothing reusable to mark', async () => {
             const request = await send([source, task]);
             expect(request.prompt_cache_options).toEqual({ mode: 'explicit' });
