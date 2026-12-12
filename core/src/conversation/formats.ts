@@ -128,7 +128,9 @@ const anthropicAdapter: FormatAdapter = {
 
     parseTurns(items, previewChars) {
         return items.map((item, idx) => {
-            const role: IndexedTurn['role'] = item.role === 'assistant' ? 'assistant' : 'user';
+            // A stored mid-conversation system message keeps its role, so the editor protects it like any system turn.
+            const role: IndexedTurn['role'] =
+                item.role === 'assistant' ? 'assistant' : item.role === 'system' ? 'system' : 'user';
             const texts: string[] = [];
             const toolCalls: IndexedToolCall[] = [];
             const toolResults: IndexedToolResult[] = [];
@@ -266,7 +268,9 @@ const anthropicAdapter: FormatAdapter = {
             const blocks = normalizeAnthropicContent(item.content);
             if (blocks.length === 0) continue;
             const prev = merged[merged.length - 1];
-            if (prev && prev.role === item.role) {
+            // Adjacent system messages stay separate: the Claude driver reconciles opposing tool changes only
+            // across separate messages.
+            if (prev && prev.role === item.role && item.role !== 'system') {
                 prev.content = [...normalizeAnthropicContent(prev.content), ...blocks];
             } else {
                 merged.push({ ...item, content: typeof item.content === 'string' ? item.content : blocks });

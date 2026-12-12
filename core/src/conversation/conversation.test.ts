@@ -312,6 +312,50 @@ describe('editConversation across all 5 native formats', () => {
         expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
     });
 
+    it('protects a stored Anthropic system message from drop_turns', () => {
+        const conv = makeAnthropicConversation(true);
+        conv.messages.splice(3, 0, {
+            role: 'system',
+            content: [{ type: 'tool_addition', tool: { type: 'tool_reference', tool_name: 'search_documents' } }],
+        });
+        const index = inspectConversation(conv, { hint: { format: 'anthropic' } });
+        expect(index.turns[3].role).toBe('system');
+        expect(() =>
+            editConversation(conv, [{ op: 'drop_turns', from: 3, to: 3 }], {
+                format: 'anthropic',
+                protected_from_turn: 6,
+            }),
+        ).toThrow(ConversationEditError);
+    });
+
+    it('keeps adjacent Anthropic system messages separate when repairing alternation', () => {
+        const addition = {
+            role: 'system',
+            content: [{ type: 'tool_addition', tool: { type: 'tool_reference', tool_name: 'search_documents' } }],
+        };
+        const removal = {
+            role: 'system',
+            content: [{ type: 'tool_removal', tool_name: 'search_documents' }],
+        };
+        const conv = {
+            messages: [
+                { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
+                addition,
+                { role: 'assistant', content: [{ type: 'text', text: 'One' }] },
+                { role: 'user', content: [{ type: 'text', text: 'Two' }] },
+                removal,
+                { role: 'assistant', content: [{ type: 'text', text: 'Three' }] },
+            ],
+        };
+        const res = editConversation(conv, [{ op: 'drop_turns', from: 2, to: 3 }], {
+            format: 'anthropic',
+            protect_initial_request: false,
+            protected_from_turn: 5,
+        });
+        const messages = (res.conversation as { messages: Array<{ role: string }> }).messages;
+        expect(messages.map((m) => m.role)).toEqual(['user', 'system', 'system', 'assistant']);
+    });
+
     it('still rejects consecutive Anthropic user turns around a system message', () => {
         const conv = {
             messages: [
