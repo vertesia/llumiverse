@@ -86,7 +86,7 @@ describe('model listing lifecycle dates', () => {
     it('fills dates from the curated table when the provider reports none', () => {
         expect(
             resolveModelListingMetadata('publishers/google/models/gemini-3.6-flash', Providers.vertexai),
-        ).toMatchObject({ retirement_date: '2026-11-19' });
+        ).toMatchObject({ retirement_date: '2027-01-28' });
         expect(resolveModelListingMetadata('gpt-4o', Providers.azure_foundry, { version: '2024-05-13' })).toMatchObject(
             { retirement_date: '2027-01-14' },
         );

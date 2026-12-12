@@ -130,6 +130,22 @@ describe('current reasoning model options', () => {
         });
     });
 
+    it.each(['gpt-6.3-astra', 'gpt-6.4-astra'])('offers Fast but not Ultrafast or Flex for %s', (model) => {
+        // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+        const tier = getOptions(model, Providers.openai).options.find((option) => option.name === 'service_tier') as {
+            enum?: Record<string, string>;
+        };
+        expect(tier.enum).toMatchObject({ Fast: 'fast' });
+        expect(tier.enum?.Ultrafast).toBeUndefined();
+        expect(tier.enum?.Flex).toBeUndefined();
+    });
+
+    it.each(['gpt-6.2-astra', 'gpt-6.2-sol'])('keeps Ultrafast for %s', (model) => {
+        expect(
+            getOptions(model, Providers.openai).options.find((option) => option.name === 'service_tier'),
+        ).toMatchObject({ enum: { Fast: 'fast', Ultrafast: 'ultrafast' } });
+    });
+
     it.each([
         [Providers.anthropic, 'claude-haiku-5-5'],
         [Providers.bedrock, 'anthropic.claude-haiku-5-5'],
@@ -322,7 +338,7 @@ describe('current reasoning model options', () => {
         });
         expect((unsupportedFlexTier as { enum?: Record<string, string> }).enum?.Flex).toBeUndefined();
 
-        // GPT-6.2 launched without Flex; GPT-6.1 and later generations keep it.
+        // GPT-6.2 and GPT-6.3 Astra launched without Flex; later generations inherit that. GPT-6.1 and earlier keep it.
         // https://developers.openai.com/api/docs/pricing
         const flexOf = (model: string) =>
             (
@@ -330,10 +346,18 @@ describe('current reasoning model options', () => {
                     enum?: Record<string, string>;
                 }
             ).enum?.Flex;
-        for (const model of ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.2-astra-law', 'gpt-6.2-sol-2026-11-17']) {
+        for (const model of [
+            'gpt-6.2-astra',
+            'gpt-6.2-sol',
+            'gpt-6.2-astra-law',
+            'gpt-6.2-sol-2026-11-17',
+            'gpt-6.3-astra',
+            'gpt-6.3-astra-healthcare',
+            'gpt-7',
+        ]) {
             expect(flexOf(model)).toBeUndefined();
         }
-        for (const model of ['gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-6-luna', 'gpt-6.3-sol', 'gpt-7']) {
+        for (const model of ['gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-6-luna', 'gpt-5.6-sol']) {
             expect(flexOf(model)).toBe('flex');
         }
 

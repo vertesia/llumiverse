@@ -128,7 +128,9 @@ const anthropicAdapter: FormatAdapter = {
 
     parseTurns(items, previewChars) {
         return items.map((item, idx) => {
-            const role: IndexedTurn['role'] = item.role === 'assistant' ? 'assistant' : 'user';
+            // A stored mid-conversation system message keeps its role, so the editor protects it like any system turn.
+            const role: IndexedTurn['role'] =
+                item.role === 'assistant' ? 'assistant' : item.role === 'system' ? 'system' : 'user';
             const texts: string[] = [];
             const toolCalls: IndexedToolCall[] = [];
             const toolResults: IndexedToolResult[] = [];
@@ -261,16 +263,40 @@ const anthropicAdapter: FormatAdapter = {
     },
 
     repairAlternation(items) {
+        // System messages (Claude tool changes) take no part in alternation and never move: each stays where the
+        // driver placed it, after a user turn and before the assistant turn it applies to. Same-role turns are
+        // merged as if they were absent, like the Claude driver does on replay: user content merges back across
+        // them, with tool results first, as Claude requires. Two assistant turns are not merged across one: that
+        // would move a tool call before the change defining it, or the change before a compaction block. A
+        // continuation user turn goes before the change instead, as the driver inserts one. Adjacent system
+        // messages stay separate: the driver reconciles opposing tool changes only across separate messages.
         const merged: UnknownRecord[] = [];
+        let prevTurn: UnknownRecord | undefined;
         for (const item of items) {
             const blocks = normalizeAnthropicContent(item.content);
             if (blocks.length === 0) continue;
-            const prev = merged[merged.length - 1];
-            if (prev && prev.role === item.role) {
-                prev.content = [...normalizeAnthropicContent(prev.content), ...blocks];
-            } else {
-                merged.push({ ...item, content: typeof item.content === 'string' ? item.content : blocks });
+            const next = { ...item, content: typeof item.content === 'string' ? item.content : blocks };
+            if (item.role === 'system') {
+                merged.push(next);
+                continue;
             }
+            if (prevTurn && prevTurn.role === item.role) {
+                const firstSystem = merged.indexOf(prevTurn) + 1;
+                if (item.role === 'user' || firstSystem === merged.length) {
+                    const content = [...normalizeAnthropicContent(prevTurn.content), ...blocks];
+                    prevTurn.content =
+                        item.role === 'user'
+                            ? [
+                                  ...content.filter((b) => b.type === 'tool_result'),
+                                  ...content.filter((b) => b.type !== 'tool_result'),
+                              ]
+                            : content;
+                    continue;
+                }
+                merged.splice(firstSystem, 0, { role: 'user', content: [{ type: 'text', text: 'Continue.' }] });
+            }
+            merged.push(next);
+            prevTurn = next;
         }
         return merged;
     },
@@ -278,10 +304,11 @@ const anthropicAdapter: FormatAdapter = {
     validateItems(items) {
         const issues: ValidationIssue[] = [];
         let prevRole: string | undefined;
+        let prevIndex = -1;
         for (let i = 0; i < items.length; i++) {
             const item = items[i];
             const role = nonEmptyString(item.role);
-            if (role !== 'user' && role !== 'assistant') {
+            if (role !== 'user' && role !== 'assistant' && role !== 'system') {
                 issues.push({
                     code: 'INVALID_STRUCTURE',
                     message: `Anthropic message at index ${i} has invalid role "${String(item.role)}"`,
@@ -289,14 +316,19 @@ const anthropicAdapter: FormatAdapter = {
                 });
                 continue;
             }
-            if (prevRole && prevRole === role) {
+            // A mid-conversation system message (the Claude drivers store tool changes this way) sits between a user
+            // turn and the next assistant turn: it takes no part in user/assistant alternation.
+            if (role !== 'system' && prevRole && prevRole === role) {
                 issues.push({
                     code: 'INVALID_ROLE_ALTERNATION',
-                    message: `Consecutive "${role}" messages at index ${i - 1} and ${i}`,
+                    message: `Consecutive "${role}" messages at index ${prevIndex} and ${i}`,
                     turn_index: i,
                 });
             }
-            prevRole = role;
+            if (role !== 'system') {
+                prevRole = role;
+                prevIndex = i;
+            }
 
             if (typeof item.content === 'string') {
                 if (item.content.length === 0) {

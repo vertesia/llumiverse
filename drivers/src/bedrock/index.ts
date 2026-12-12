@@ -922,6 +922,27 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
     }
 
     /**
+     * The model that identifies the family on the Converse route. Only GLM effort reads the backing model there, so the
+     * lookup runs only when an effort is supplied. When the backing model of an opaque ARN cannot be resolved, the
+     * effort cannot be attributed to GLM and is not sent; that is logged without the option values.
+     */
+    private async converseBaseModel(options: ExecutionOptions, signal?: AbortSignal): Promise<string> {
+        const modelOptions = options.model_options as BedrockConverseOptions | undefined;
+        if (modelOptions?.effort === undefined && modelOptions?.reasoning_effort === undefined) return options.model;
+        const baseModel = await this.resolveBaseModel(options.model, signal);
+        if (baseModel === options.model && namedBedrockModel(options.model) === undefined) {
+            logModelOptionException(
+                this.logger,
+                options.model,
+                modelOptions,
+                ['effort', 'reasoning_effort'],
+                'bedrock_base_model_unresolved',
+            );
+        }
+        return baseModel;
+    }
+
+    /**
      * Execution options for the Claude Messages route: the resolved base model for Claude's model checks (the request
      * still names the caller's identifier), with the Bedrock output-limit clamp applied.
      */
@@ -1590,7 +1611,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         const incomingConversation = this.converseConversation(options, 'execute');
         const conversation = updateConversation(incomingConversation, conversePrompt);
 
-        const payload = this.preparePayload(conversation, options);
+        const payload = this.preparePayload(conversation, options, await this.converseBaseModel(options, signal));
         const executorScope = this.getScopedExecutor(options);
 
         let res: ConverseResponse;
@@ -1762,7 +1783,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         const incomingConversation = this.converseConversation(options, 'stream');
         const conversation = updateConversation(incomingConversation, conversePrompt);
 
-        const payload = this.preparePayload(conversation, options);
+        const payload = this.preparePayload(conversation, options, await this.converseBaseModel(options, signal));
         const executorScope = this.getScopedExecutor(options);
         const response = signal
             ? executorScope.executor.converseStream({ ...payload }, { abortSignal: signal })
@@ -1816,7 +1837,11 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             });
     }
 
-    preparePayload(prompt: ConverseRequest, options: ExecutionOptions) {
+    /**
+     * @param baseModel The foundation model behind `options.model` (see resolveBaseModel). The request still names
+     * `options.model`; the base model only identifies the family where an opaque ARN cannot.
+     */
+    preparePayload(prompt: ConverseRequest, options: ExecutionOptions, baseModel: string = options.model) {
         const model_options: TextFallbackOptions = (options.model_options as TextFallbackOptions) ?? {
             _option_id: 'text-fallback',
         };
@@ -1866,7 +1891,18 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             : undefined;
         const hasSamplingRestriction = claudeThinking.hasSamplingRestriction;
 
-        if (isBedrockErgoModel(options.model)) {
+        if (baseModel.includes('zai.glm-')) {
+            // GLM on Bedrock reads effort from `reasoning_effort` in additionalModelRequestFields. A supplied effort is
+            // sent on every GLM version so Bedrock validates it; omission keeps the provider default. The backing
+            // model identifies GLM, so an application inference profile (an opaque ARN) keeps the caller's effort.
+            // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-zai-glm-5-4.html
+            const effort = resolveOpenAIEffort(
+                options.model_options as BedrockConverseOptions | undefined,
+                this.logger,
+                options.model,
+            );
+            additionalField = { ...(effort !== undefined && { reasoning_effort: effort }) };
+        } else if (isBedrockErgoModel(options.model)) {
             // Ergo uses native structured output (outputConfig), never JSON prefill. AWS documents effort only for
             // its OpenAI-compatible APIs. Verified live: Converse validates `reasoning.effort` (as for GPT and Grok)
             // and ignores `reasoning_effort` and `reasoningConfig`. Omission keeps the provider default.

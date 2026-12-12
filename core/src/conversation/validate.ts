@@ -49,6 +49,9 @@ export function validateConversation(
     const openCalls = new Map<string, number[]>();
     const lastTurnIndex = turns.length - 1;
 
+    // The last turn before this one that is not a system message: a Claude tool change between a call and its result
+    // takes no part in their pairing, since the driver moves it after the result on replay.
+    let previousTurnIndex: number | undefined;
     for (const turn of turns) {
         if (turn.tool_results) {
             for (const tr of turn.tool_results) {
@@ -66,7 +69,7 @@ export function validateConversation(
                 if (queue && queue.length === 0) openCalls.delete(tr.call_id);
 
                 // Anthropic and Bedrock Converse require tool results in the immediately following turn.
-                if ((format === 'anthropic' || format === 'bedrock-converse') && turn.index !== callTurnIndex + 1) {
+                if ((format === 'anthropic' || format === 'bedrock-converse') && previousTurnIndex !== callTurnIndex) {
                     issues.push({
                         code: 'ORPHANED_TOOL_RESULT',
                         message: `Tool result "${tr.call_id}" at turn ${turn.index} does not immediately follow tool call at turn ${callTurnIndex}`,
@@ -84,6 +87,7 @@ export function validateConversation(
                 openCalls.set(tc.id, queue);
             }
         }
+        if (turn.role !== 'system') previousTurnIndex = turn.index;
     }
 
     for (const [callId, turnIndices] of openCalls.entries()) {

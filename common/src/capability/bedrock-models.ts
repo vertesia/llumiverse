@@ -64,6 +64,20 @@ export function isBedrockErgoModel(model: string): boolean {
  */
 export const BEDROCK_ERGO_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
+/**
+ * Reasoning effort levels that Bedrock documents for Z.AI GLM, which always reasons and defaults to `max`. GLM 5.3 is
+ * the first generation with an effort control; earlier model cards document none. GLM 5.4 narrows the levels to low,
+ * high and max, and later versions inherit them.
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-zai-glm-5-3.html
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-zai-glm-5-4.html
+ */
+export function getBedrockGlmEffortLevels(model: string): readonly string[] | undefined {
+    const modelId = normalizeBedrockModelId(model);
+    if (isFamilyVersionGte(modelId, 'zai.glm-', 5, 4)) return ['low', 'high', 'max'];
+    if (isFamilyVersionGte(modelId, 'zai.glm-', 5, 3)) return ['low', 'medium', 'high', 'xhigh', 'max'];
+    return undefined;
+}
+
 type BedrockServiceTier = 'default' | 'flex' | 'priority' | 'reserved';
 
 function bedrockArnResource(model: string): string | undefined {
