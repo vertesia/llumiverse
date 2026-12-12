@@ -109,6 +109,43 @@ describe('Bedrock Converse Grok options', () => {
     });
 });
 
+describe('Bedrock Converse Z.AI GLM options', () => {
+    const prepare = (model: string, model_options: ModelOptions) =>
+        new BedrockDriver({ region: 'us-east-1' }).preparePayload(
+            { modelId: model, messages: [{ role: 'user', content: [{ text: 'hello' }] }] },
+            { model, model_options },
+        );
+
+    it.each([
+        ['us.zai.glm-5.4', 'low'],
+        ['global.zai.glm-5.4', 'max'],
+        ['global.zai.glm-5.3', 'xhigh'],
+        ['us.zai.glm-5.5', 'high'],
+    ] as const)('sends supplied effort for %s as reasoning_effort %s', (model, effort) => {
+        const request = prepare(model, { _option_id: 'bedrock-converse', effort, max_tokens: 100 });
+        expect(request.additionalModelRequestFields).toEqual({ reasoning_effort: effort });
+        expect(request.inferenceConfig).toMatchObject({ maxTokens: 100 });
+    });
+
+    it('accepts the legacy reasoning_effort alias for GLM', () => {
+        const request = prepare('us.zai.glm-5.4', { _option_id: 'bedrock-converse', reasoning_effort: 'low' });
+        expect(request.additionalModelRequestFields).toEqual({ reasoning_effort: 'low' });
+    });
+
+    it('passes a supplied effort through for Bedrock to validate, even outside the documented levels', () => {
+        const request = prepare('global.zai.glm-5.4', { _option_id: 'bedrock-converse', effort: 'medium' });
+        expect(request.additionalModelRequestFields).toEqual({ reasoning_effort: 'medium' });
+    });
+
+    it.each(['us.zai.glm-5.4', 'global.zai.glm-5.3', 'zai.glm-5'])(
+        'omits reasoning_effort when no effort is supplied for %s',
+        (model) => {
+            const request = prepare(model, { _option_id: 'bedrock-converse', max_tokens: 100 });
+            expect(request.additionalModelRequestFields).toBeUndefined();
+        },
+    );
+});
+
 describe('Bedrock Converse Amazon Ergo options', () => {
     type ResultSchema = Parameters<BedrockDriver['preparePayload']>[1]['result_schema'];
     const prepare = (model: string, model_options: ModelOptions, result_schema?: ResultSchema) =>

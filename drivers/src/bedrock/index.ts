@@ -2034,6 +2034,16 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                 options.model,
             );
             additionalField = { ...(effort !== undefined && { reasoning: { effort } }) };
+        } else if (options.model.includes('zai.glm-')) {
+            // GLM on Bedrock reads effort from `reasoning_effort` in additionalModelRequestFields. A supplied effort is
+            // sent on every GLM version so Bedrock validates it; omission keeps the provider default.
+            // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-zai-glm-5-4.html
+            const effort = resolveOpenAIEffort(
+                options.model_options as BedrockConverseOptions | undefined,
+                this.logger,
+                options.model,
+            );
+            additionalField = { ...(effort !== undefined && { reasoning_effort: effort }) };
         } else if (options.model.includes('gpt-oss')) {
             const gptOssOptions = model_options as ModelOptions as BedrockGptOssOptions;
             additionalField = {
