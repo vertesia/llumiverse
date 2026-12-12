@@ -856,6 +856,10 @@ function audioBlock(value: unknown): unknown {
     if (value.type === 'input_audio' && audioRecord(value.input_audio)) {
         return { type: 'text', text: '[Audio file omitted from history]' };
     }
+    // The Responses form carries the audio in a data URL; its placeholder must be a Responses text part.
+    if (value.type === 'input_audio' && typeof value.audio_url === 'string') {
+        return { type: 'input_text', text: '[Audio file omitted from history]' };
+    }
     const audio = value.audio;
     if (audioRecord(audio) && audioRecord(audio.source) && audio.source.bytes !== undefined) {
         return { text: '[Audio file omitted from history]' };

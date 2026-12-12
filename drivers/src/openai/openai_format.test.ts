@@ -12,6 +12,7 @@ import { type DataSource, type PromptOptions, PromptRole, type PromptSegment } f
 import { describe, expect, it, vi } from 'vitest';
 import {
     convertResponseItemsToChatMessages,
+    formatOpenAIDebugPrompt,
     formatOpenAILikeMultimodalPrompt,
     omitUnreadableToolOutputParts,
 } from './openai_format.js';
@@ -314,5 +315,117 @@ describe('omitUnreadableToolOutputParts', () => {
         expect(omitUnreadableToolOutputParts(items, 'openai_responses', 'gpt-5.6', { provider: 'openai' })[0]).toBe(
             items[0],
         );
+    });
+});
+
+describe('formatOpenAILikeMultimodalPrompt - audio input', () => {
+    function userSegment(files: DataSource[], content = 'What is said?'): PromptSegment {
+        return { role: PromptRole.user, content, files } as PromptSegment;
+    }
+    function options(model: string, provider = 'openai'): PromptOptions & { provider: string } {
+        return { model, provider } as PromptOptions & { provider: string };
+    }
+
+    it('sends an audio file to GPT-6.3 Astra as an input_audio data URL in a user message', async () => {
+        const prompt = await formatOpenAILikeMultimodalPrompt(
+            [userSegment([source('call.mp3', 'audio/mpeg')])],
+            options('gpt-6.3-astra'),
+        );
+        expect(prompt).toEqual([
+            {
+                type: 'message',
+                role: 'user',
+                content: [
+                    { type: 'input_audio', audio_url: 'data:audio/mpeg;base64,AQID' },
+                    { type: 'input_text', text: 'What is said?' },
+                ],
+            },
+        ]);
+    });
+
+    it.each([
+        ['audio/x-wav', 'audio/wav'],
+        ['audio/mp3', 'audio/mpeg'],
+        ['audio/x-m4a', 'audio/mp4'],
+        ['audio/webm', 'audio/webm'],
+        ['AUDIO/OGG; codecs=opus', 'audio/ogg'],
+    ])('writes %s as the documented %s', async (mimeType, documented) => {
+        const prompt = await formatOpenAILikeMultimodalPrompt(
+            [userSegment([source('clip', mimeType)])],
+            options('gpt-6.3-astra'),
+        );
+        expect(JSON.stringify(prompt)).toContain(`"audio_url":"data:${documented};base64,AQID"`);
+    });
+
+    it.each(['gpt-6.4-astra', 'gpt-7-astra'])('sends audio to the later generation %s', async (model) => {
+        const prompt = await formatOpenAILikeMultimodalPrompt(
+            [userSegment([source('call.wav', 'audio/wav')])],
+            options(model),
+        );
+        expect(JSON.stringify(prompt)).toContain('"type":"input_audio"');
+    });
+
+    it.each([
+        ['gpt-6.2-astra', 'openai'],
+        ['gpt-6.3-terra', 'openai'],
+        ['gpt-5.6', 'openai'],
+        ['gpt-6.3-astra', 'azure_openai'],
+        ['gpt-6.3-astra', 'azure_foundry'],
+    ])('skips the audio file for %s on %s, as before', async (model, provider) => {
+        const audio = source('call.wav', 'audio/wav');
+        const prompt = await formatOpenAILikeMultimodalPrompt([userSegment([audio])], options(model, provider));
+        expect(prompt).toEqual([
+            { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'What is said?' }] },
+        ]);
+        expect(audio.getStream).not.toHaveBeenCalled();
+    });
+
+    it('judges a deployment by its source model', async () => {
+        const prompt = await formatOpenAILikeMultimodalPrompt([userSegment([source('call.wav', 'audio/wav')])], {
+            ...options('my-deployment'),
+            attachmentModel: 'gpt-6.3-astra',
+        });
+        expect(JSON.stringify(prompt)).toContain('"type":"input_audio"');
+    });
+
+    it('keeps audio out of assistant messages', async () => {
+        const audio = source('reply.wav', 'audio/wav');
+        const prompt = await formatOpenAILikeMultimodalPrompt(
+            [{ role: PromptRole.assistant, content: 'Done.', files: [audio] } as PromptSegment],
+            options('gpt-6.3-astra'),
+        );
+        expect(prompt).toEqual([
+            { type: 'message', role: 'assistant', content: [{ type: 'input_text', text: 'Done.' }] },
+        ]);
+        expect(audio.getStream).not.toHaveBeenCalled();
+    });
+
+    it('rejects raw PCM, which needs a sample rate the file does not carry', async () => {
+        await expect(
+            formatOpenAILikeMultimodalPrompt(
+                [userSegment([source('call.pcm', 'audio/pcm')])],
+                options('gpt-6.3-astra'),
+            ),
+        ).rejects.toThrow('raw PCM needs a sample rate');
+    });
+
+    it('truncates the audio data URL in the debug prompt', async () => {
+        const prompt = await formatOpenAILikeMultimodalPrompt(
+            [
+                userSegment([
+                    source(
+                        'call.wav',
+                        'audio/wav',
+                        Array.from({ length: 3000 }, (_, i) => i % 256),
+                    ),
+                ]),
+            ],
+            options('gpt-6.3-astra'),
+        );
+        const full = JSON.stringify(prompt);
+        const debug = JSON.stringify(formatOpenAIDebugPrompt(prompt));
+        expect(debug).toContain('"type":"input_audio"');
+        expect(debug).toContain('data:audio/wav;base64,');
+        expect(debug.length).toBeLessThan(full.length);
     });
 });

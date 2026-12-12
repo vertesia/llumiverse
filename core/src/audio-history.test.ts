@@ -60,6 +60,31 @@ describe('audio history boundaries', () => {
         }
     });
 
+    it('replaces Responses audio data URLs with a Responses text part', () => {
+        const items = [
+            {
+                type: 'message',
+                role: 'user',
+                content: [
+                    { type: 'input_text', text: 'What is said?' },
+                    { type: 'input_audio', audio_url: 'data:audio/wav;base64,secret-audio' },
+                ],
+            },
+        ];
+        const saved = stripAudioPayloads(items);
+        expect(saved).toEqual([
+            {
+                type: 'message',
+                role: 'user',
+                content: [
+                    { type: 'input_text', text: 'What is said?' },
+                    { type: 'input_text', text: '[Audio file omitted from history]' },
+                ],
+            },
+        ]);
+        expect(JSON.stringify(items)).toContain('secret-audio');
+    });
+
     it('preserves non-audio SDK instances and opaque extensions by identity', () => {
         class Response {
             candidates = [{ content: { role: 'model', parts: [{ functionCall: { args: applicationData } }] } }];

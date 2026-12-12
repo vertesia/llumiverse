@@ -344,6 +344,15 @@ describe('OpenAI file audio', () => {
         expect(stream.completion?.result[0].type).toBe('audio');
     });
 
+    it('sends audio input to GPT-6.3 Astra through the Responses prompt and not to GPT-6.2 Astra', async () => {
+        const driver = new OpenAIDriver({ apiKey: 'test' });
+        const segments = [{ role: PromptRole.user, content: 'What is said?', files: [source()] }];
+        const astra = JSON.stringify(await driver.createPrompt(segments, { model: 'gpt-6.3-astra' }));
+        expect(astra).toContain(`"audio_url":"data:audio/wav;base64,${Buffer.from(bytes).toString('base64')}"`);
+        const previous = JSON.stringify(await driver.createPrompt(segments, { model: 'gpt-6.2-astra' }));
+        expect(previous).not.toContain('input_audio');
+    });
+
     it('reports audio output only for the implemented provider operation', () => {
         expect(getModelCapabilities('gpt-4o-mini-tts', Providers.openai).output.audio).toBe(true);
         expect(getModelCapabilities('gpt-audio', Providers.openai).output.audio).toBe(true);

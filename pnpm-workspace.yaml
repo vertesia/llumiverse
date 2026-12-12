@@ -16,6 +16,8 @@ minimumReleaseAgeStrict: true
 minimumReleaseAgeExclude:
   # Responses input_transformations (reasoning inputs the server withheld).
   - openai@7.56.0
+  # Responses input_audio content parts (GPT-6.3 Astra audio input).
+  - openai@7.73.0
   # ThinkingLevel.XHIGH (Gemini 4 Hydrogen) and the new FinishReason values.
   - '@google/genai@3.3.0'
   # ImageConfig.background, ImageConfig.task and Part.imageMetadata (Nano Banana 3).
