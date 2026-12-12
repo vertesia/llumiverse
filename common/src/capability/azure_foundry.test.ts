@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveModelProfile } from '../model-directory.js';
+import { getOptions } from '../options.js';
 import { Providers } from '../types.js';
 
 function foundry(model: string) {
@@ -112,4 +113,29 @@ describe('Microsoft Foundry partner model capabilities', () => {
         expect(foundry('text-embedding-3-large').capabilities.output.embed).toBe(true);
         expect(foundry('gpt-image-2.5').capabilities.output.image).toBe(true);
     });
+});
+
+describe('Microsoft Foundry Claude fast deployments', () => {
+    // Foundry serves fast mode as a separate `-fast` model with the same 1M context window, 128K output, adaptive
+    // thinking and effort levels as its base model, and the request takes no `speed` field.
+    // https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/claude-models (updated 2026-11-24)
+    it.each(['claude-fable-5-2', 'claude-mythos-5-2', 'claude-opus-5-5'])(
+        'resolves %s-fast like its base model',
+        (model) => {
+            const { model_id: _fastId, canonical_id: fastCanonical, ...fast } = foundry(`${model}-fast`);
+            const { model_id: _baseId, canonical_id: _baseCanonical, ...base } = foundry(model);
+            expect(fastCanonical).toBe(`${model}-fast`);
+            expect(fast).toEqual(base);
+            expect(fast).toMatchObject({
+                family: 'claude',
+                context_window: 1_000_000,
+                max_output_tokens: 128_000,
+                capabilities: { input: { text: true, image: true }, output: { text: true }, tool_support: true },
+            });
+
+            const fastOptions = getOptions(`deployment::${model}-fast`, Providers.azure_foundry);
+            expect(fastOptions).toEqual(getOptions(`deployment::${model}`, Providers.azure_foundry));
+            expect(fastOptions.options.map((option) => option.name)).not.toContain('speed');
+        },
+    );
 });

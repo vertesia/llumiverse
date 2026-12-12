@@ -2,6 +2,7 @@ import { getModelCapabilitiesAnthropic } from './capability/anthropic.js';
 import { getAzureFoundryModelLimits, getModelCapabilitiesAzureFoundry } from './capability/azure_foundry.js';
 import {
     BEDROCK_ERGO_EFFORT_LEVELS,
+    BEDROCK_GEO_PREFIX,
     getBedrockGlmEffortLevels,
     getBedrockModelCapabilities,
     getBedrockModelKnowledge,
@@ -91,7 +92,14 @@ const GENERIC_CAPABILITIES: ModelCapabilities = {
     output: { text: true },
 };
 
-function normalizeSourceModelId(model: string): string {
+/** The cross-Region prefixes every provider strips, as before the full Bedrock list. */
+const LEGACY_GEO_PREFIX = /^(?:global|us|eu|apac)\./;
+
+function isBedrockProvider(provider: Providers | undefined): boolean {
+    return provider === Providers.bedrock || provider === Providers.bedrock_mantle;
+}
+
+function normalizeSourceModelId(model: string, provider?: Providers): string {
     const normalized = model.trim().toLowerCase().replace(/^~/, '');
     // Azure Foundry uses deployment::source-model. Resolve family semantics from the source half, not the
     // customer-chosen deployment name, before applying transport behavior.
@@ -100,7 +108,9 @@ function normalizeSourceModelId(model: string): string {
     const leaf = slash === -1 ? sourceQualified : sourceQualified.slice(slash + 1);
     return (
         leaf
-            .replace(/^(?:global|us|eu|apac)\./, '')
+            // Bedrock cross-Region inference profile (`global.`, `us.`, `jp.`, `us-gov.`, ...). Every two-letter
+            // prefix is stripped only on Bedrock: elsewhere a `qa.` alias could match another model's exact entry.
+            .replace(isBedrockProvider(provider) ? BEDROCK_GEO_PREFIX : LEGACY_GEO_PREFIX, '')
             .replace(/^(?:openai|anthropic|google|xai)\./, '')
             // OpenRouter routing variants (`:batch`, `:free`, ...) select a serving mode, not a different model.
             .replace(/:(?:batch|free|nitro|floor|extended|exacto|online|thinking)$/, '')
@@ -684,7 +694,7 @@ function isOpenAICompatibleTransport(provider: Providers): boolean {
 }
 
 export function resolveModelProfile(model: string, provider: Providers): ModelProfile {
-    const canonical_id = normalizeSourceModelId(model);
+    const canonical_id = normalizeSourceModelId(model, provider);
     const exactOverride = EXACT_MODEL_OVERRIDES[canonical_id];
     // Family identity follows the normalized source model. Transport paths and customer deployment names must not
     // accidentally select a different family rule.

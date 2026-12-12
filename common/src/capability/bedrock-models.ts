@@ -35,17 +35,22 @@ function isFamilyVersionGte(model: string, family: string, targetMajor: number, 
 }
 
 /**
- * Geographic prefix carried by cross-region inference IDs (`us.`, `eu.`, `apac.`, `us-gov.`, `global.`).
+ * Prefix carried by cross-Region inference profile IDs: `global.` and the geographic `us.`, `us-gov.`, `ca.`,
+ * `eu.`, `apac.`, `jp.`, `au.` and `in.`. Any two-letter code is accepted so that a geography AWS adds later
+ * resolves to its model on the first day.
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/geographic-cross-region-inference.html
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/models-region-compatibility.html
+ *
  * No publisher segment collides with these, so the prefix can be stripped wherever it appears — not
  * only inside an inference-profile ARN, since callers also pass the bare `us.<publisher>.<model>` ID.
  */
-const GEO_PREFIX = /^(?:[a-z]{2}(?:-gov)?|apac|global)\./;
+export const BEDROCK_GEO_PREFIX = /^(?:[a-z]{2}(?:-gov)?|apac|global)\./;
 
 export function normalizeBedrockModelId(model: string): string {
     const normalized = model.toLowerCase();
     const slash = normalized.lastIndexOf('/');
     const modelId = slash === -1 ? normalized : normalized.slice(slash + 1);
-    return modelId.replace(GEO_PREFIX, '');
+    return modelId.replace(BEDROCK_GEO_PREFIX, '');
 }
 
 /** Amazon Ergo, which Bedrock serves through its cross-Region inference profiles. */
