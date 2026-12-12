@@ -533,6 +533,23 @@ describe('formatOpenAILikeMultimodalPrompt - audio input', () => {
         ).rejects.toThrow('raw PCM needs a sample rate');
     });
 
+    it('truncates the audio data URL in a debug prompt message that also holds a video reference', () => {
+        const recording = `data:audio/wav;base64,${'A'.repeat(4000)}`;
+        const video = { type: 'input_video_reference', video_id: 'video_1' };
+        const prompt = [
+            {
+                type: 'message',
+                role: 'user',
+                content: [{ type: 'input_audio', audio_url: recording }, video, { type: 'input_text', text: 'Hi' }],
+            },
+        ] as unknown as Parameters<typeof formatOpenAIDebugPrompt>[0];
+        const [message] = formatOpenAIDebugPrompt(prompt) as unknown as Array<{ content: unknown[] }>;
+        expect(JSON.stringify(message)).not.toContain(recording);
+        expect(JSON.stringify(message.content[0])).toContain('data:audio/wav;base64,');
+        expect(message.content[1]).toEqual(video);
+        expect(message.content[2]).toEqual({ type: 'input_text', text: 'Hi' });
+    });
+
     it('truncates the audio data URL in the debug prompt', async () => {
         const prompt = await formatOpenAILikeMultimodalPrompt(
             [

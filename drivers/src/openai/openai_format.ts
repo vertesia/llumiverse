@@ -168,36 +168,29 @@ function inputTextParts(parts: ResponseUserContent[]): OpenAI.Responses.Response
     return parts.filter((part): part is OpenAI.Responses.ResponseInputText => part.type === 'input_text');
 }
 
-function isMessageWithUserContent(item: ResponseInputItem): item is ResponseInputItem & {
-    content: ResponseUserContent[];
-} {
-    return 'content' in item && Array.isArray(item.content) && item.content.every(isResponseUserContent);
+/** A content part with its inline image, file or audio data truncated; other parts are returned unchanged. */
+function truncateContentPartForDebug(part: unknown): unknown {
+    if (!isResponseUserContent(part)) return part;
+    const content: ResponseUserContent = part;
+    if (content.type === 'input_image' && 'image_url' in content && typeof content.image_url === 'string') {
+        return { ...content, image_url: truncateDataUrlForDebug(content.image_url) } satisfies ResponseInputContent;
+    }
+    if (content.type === 'input_file' && 'file_data' in content && typeof content.file_data === 'string') {
+        return { ...content, file_data: truncateDataUrlForDebug(content.file_data) } satisfies ResponseInputContent;
+    }
+    if (content.type === 'input_audio' && typeof content.audio_url === 'string') {
+        return { ...content, audio_url: truncateDataUrlForDebug(content.audio_url) };
+    }
+    return content;
 }
 
+/** The prompt with inline data truncated in each recognised part, whatever other parts share its message. */
 export function formatOpenAIDebugPrompt(prompt: ResponseInputItem[]): ResponseInputItem[] {
     return prompt.map((item) => {
-        if (!isMessageWithUserContent(item)) {
+        if (!('content' in item) || !Array.isArray(item.content)) {
             return item;
         }
-        const parts: ResponseUserContent[] = item.content;
-        const content = parts.map((content): ResponseUserContent => {
-            if (content.type === 'input_image' && 'image_url' in content && typeof content.image_url === 'string') {
-                return {
-                    ...content,
-                    image_url: truncateDataUrlForDebug(content.image_url),
-                } satisfies ResponseInputContent;
-            }
-            if (content.type === 'input_file' && 'file_data' in content && typeof content.file_data === 'string') {
-                return {
-                    ...content,
-                    file_data: truncateDataUrlForDebug(content.file_data),
-                } satisfies ResponseInputContent;
-            }
-            if (content.type === 'input_audio' && typeof content.audio_url === 'string') {
-                return { ...content, audio_url: truncateDataUrlForDebug(content.audio_url) };
-            }
-            return content;
-        });
+        const content: unknown[] = item.content.map(truncateContentPartForDebug);
         return { ...item, content } as ResponseInputItem;
     });
 }
