@@ -90,7 +90,11 @@ const GENERIC_CAPABILITIES: ModelCapabilities = {
     output: { text: true },
 };
 
-function normalizeSourceModelId(model: string): string {
+/**
+ * The source model ID that family rules judge: the source half of a `deployment::source` ID, without the path,
+ * regional or publisher prefix, and OpenRouter routing variant. For classification only, never for a request.
+ */
+export function normalizeSourceModelId(model: string): string {
     const normalized = model.trim().toLowerCase().replace(/^~/, '');
     // Azure Foundry uses deployment::source-model. Resolve family semantics from the source half, not the
     // customer-chosen deployment name, before applying transport behavior.

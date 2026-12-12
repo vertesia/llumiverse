@@ -197,14 +197,18 @@ describe('decision support', () => {
 });
 
 describe('Responses audio input', () => {
-    it.each(['gpt-6.3-astra', 'gpt-6.3-astra-2026-12-11', 'gpt-6.4-astra', 'gpt-7-astra', 'gpt-7.1-astra'])(
-        'takes audio on OpenAI for %s',
-        (model) => {
-            expect(isResponsesAudioInputModel(model)).toBe(true);
-            expect(supportsResponsesAudioInput(model, Providers.openai)).toBe(true);
-            expect(getModelCapabilities(model, Providers.openai).input.audio).toBe(true);
-        },
-    );
+    it.each([
+        'gpt-6.3-astra',
+        'gpt-6.3-astra-2026-12-11',
+        'gpt-6.4-astra',
+        'gpt-7-astra',
+        'gpt-7.1-astra',
+        'openai/gpt-6.3-astra:nitro',
+    ])('takes audio on OpenAI for %s', (model) => {
+        expect(isResponsesAudioInputModel(model)).toBe(true);
+        expect(supportsResponsesAudioInput(model, Providers.openai)).toBe(true);
+        expect(getModelCapabilities(model, Providers.openai).input.audio).toBe(true);
+    });
 
     it.each(['gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.3-terra', 'gpt-6.3-luna', 'gpt-6.3', 'gpt-5.6', 'gpt-4o'])(
         'takes no audio on OpenAI for %s',

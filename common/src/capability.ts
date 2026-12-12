@@ -1,4 +1,4 @@
-import { isModelDirectoryEmbedding, resolveModelProfile } from './model-directory.js';
+import { isModelDirectoryEmbedding, normalizeSourceModelId, resolveModelProfile } from './model-directory.js';
 import { isGeminiOmniVideoModel, isOpenAIGptAstraModel, isOpenAIGptVersionGTE } from './options/version-parsing.js';
 import type { ModelCapabilities, ModelModalities, Providers } from './types.js';
 
@@ -24,7 +24,8 @@ export function canSendInputModality(provider: Providers | string, modality: str
  * models and the other GPT-6 tiers are not documented to take audio.
  */
 export function isResponsesAudioInputModel(model: string): boolean {
-    const name = model.split('/').pop() ?? model;
+    // Judged on the source model: a routing variant such as `:nitro` serves the same model.
+    const name = normalizeSourceModelId(model);
     return isOpenAIGptVersionGTE(name, 6, 3) && isOpenAIGptAstraModel(name);
 }
 

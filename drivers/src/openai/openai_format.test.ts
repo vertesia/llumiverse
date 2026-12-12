@@ -404,6 +404,56 @@ describe('formatOpenAILikeMultimodalPrompt - audio input', () => {
         );
     });
 
+    it('stops waiting for an audio source that never opens when the caller aborts', async () => {
+        const controller = new AbortController();
+        let resolveStream: (stream: ReadableStream<Uint8Array>) => void = () => {};
+        const cancel = vi.fn();
+        const audio = {
+            ...source('call.wav', 'audio/wav'),
+            getStream: vi.fn(() => new Promise<ReadableStream<Uint8Array>>((resolve) => (resolveStream = resolve))),
+        } as DataSource;
+        const formatting = formatOpenAILikeMultimodalPrompt([userSegment([audio])], {
+            ...options('gpt-6.3-astra'),
+            signal: controller.signal,
+        });
+        await vi.waitFor(() => expect(audio.getStream).toHaveBeenCalled());
+        controller.abort(new Error('caller aborted'));
+        await expect(formatting).rejects.toThrow('caller aborted');
+
+        // A stream that arrives after the abort is cancelled rather than left open.
+        resolveStream(new ReadableStream({ cancel }));
+        await vi.waitFor(() => expect(cancel).toHaveBeenCalled());
+    });
+
+    it("applies OpenAI's data URL limit only on OpenAI, and recognises a routing variant", async () => {
+        // OpenAI's 50 MiB data URL holds at most 39,321,588 bytes of WAV; 44 MiB exceeds it.
+        const chunk = new Uint8Array(4 * 1024 * 1024);
+        const large = (): DataSource =>
+            ({
+                ...source('long.wav', 'audio/wav'),
+                getStream: vi.fn(async () => {
+                    let sent = 0;
+                    return new ReadableStream<Uint8Array>({
+                        pull(controller) {
+                            if (sent++ === 11) controller.close();
+                            else controller.enqueue(chunk);
+                        },
+                    });
+                }),
+            }) as DataSource;
+        await expect(
+            formatOpenAILikeMultimodalPrompt([userSegment([large()])], options('gpt-6.3-astra')),
+        ).rejects.toThrow('byte limit');
+        const model = 'openai/gpt-6.3-astra:nitro';
+        const compatible = await formatOpenAILikeMultimodalPrompt(
+            [userSegment([large()])],
+            options(model, 'openai_compatible'),
+        );
+        const part = (compatible[0] as { content: Array<{ type: string; audio_url?: string }> }).content[0];
+        expect(part.type).toBe('input_audio');
+        expect(part.audio_url?.length).toBeGreaterThan(50 * 1024 * 1024);
+    });
+
     it('cancels the audio read when the caller aborts', async () => {
         const controller = new AbortController();
         let cancelled = false;

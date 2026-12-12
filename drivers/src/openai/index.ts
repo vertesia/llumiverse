@@ -225,8 +225,8 @@ function withOpenAIPromptCacheBreakpoint(item: EasyInputMessage): EasyInputMessa
 }
 
 /**
- * The user message that holds the source a keyed prompt reuses across calls: the last one carrying an image or a file
- * before the final message, else the first one after the instructions.
+ * The user message that holds the source a keyed prompt reuses across calls: the last one carrying an image, a file
+ * or audio before the final message, else the first one after the instructions.
  */
 function openAIPromptCacheSourceIndex(input: ResponseInputItem[], instructionsEnd: number): number {
     for (let index = input.length - 2; index > instructionsEnd; index--) {
@@ -236,7 +236,9 @@ function openAIPromptCacheSourceIndex(input: ResponseInputItem[], instructionsEn
             item.role === 'user' &&
             'content' in item &&
             Array.isArray(item.content) &&
-            item.content.some((part) => part.type === 'input_image' || part.type === 'input_file')
+            item.content.some(
+                (part) => part.type === 'input_image' || part.type === 'input_file' || part.type === 'input_audio',
+            )
         ) {
             return index;
         }
@@ -253,8 +255,8 @@ function openAIPromptCacheSourceIndex(input: ResponseInputItem[], instructionsEn
  *   the growing history.
  * - A single prompt writes only what a later request can reuse: explicit mode with a breakpoint after the leading
  *   system/developer block (instructions and tools shared by every call of an interaction), and, when the caller sets
- *   `prompt_cache_key` to reuse a source across calls, after the source: the last user message with an image or a
- *   file before the final message, else the first user message, which precedes the task that changes between those
+ *   `prompt_cache_key` to reuse a source across calls, after the source: the last user message with an image, a
+ *   file or audio before the final message, else the first user message, which precedes the task that changes between those
  *   calls. Implicit mode would write the single-use suffix of every call at the cache-write rate. A keyed prompt with
  *   no separate source keeps implicit mode, so an identical request reads the whole prompt.
  *

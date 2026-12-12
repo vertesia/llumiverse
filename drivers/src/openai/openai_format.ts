@@ -61,8 +61,36 @@ const RESPONSES_AUDIO_MIME_TYPES: Record<string, string> = {
 /** Providers whose Responses endpoint may be OpenAI's own, which takes audio for the models of the audio family. */
 const RESPONSES_AUDIO_PROVIDERS: readonly string[] = ['openai', 'openai_compatible'];
 
-/** The Responses API limit of an inline audio data URL, prefix and base64 payload included. */
-const RESPONSES_AUDIO_DATA_URL_MAX_LENGTH = 50 * 1024 * 1024;
+/**
+ * OpenAI's documented limit of an inline audio data URL, prefix and base64 payload included. Applied on the `openai`
+ * provider only: another OpenAI-compatible endpoint sets its own limit and validates the request itself.
+ */
+const OPENAI_AUDIO_DATA_URL_MAX_LENGTH = 50 * 1024 * 1024;
+
+/**
+ * Open a data source's stream, giving up when the caller aborts: a source that waits for a remote host may never
+ * answer. A stream that arrives after the abort is cancelled.
+ */
+async function openSourceStream(file: DataSource, signal?: AbortSignal): Promise<ReadableStream<Uint8Array | string>> {
+    if (!signal) return file.getStream();
+    signal.throwIfAborted();
+    const opening = file.getStream();
+    let onAbort = () => {};
+    const aborted = new Promise<never>((_, reject) => {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+        return await Promise.race([opening, aborted]);
+    } catch (error) {
+        if (signal.aborted) {
+            opening.then((stream) => stream.cancel(signal.reason)).catch(() => undefined);
+        }
+        throw error;
+    } finally {
+        signal.removeEventListener('abort', onAbort);
+    }
+}
 
 /**
  * An `input_audio` part carrying the file as a base64 data URL. Containers omit `format`: the API reads it from the
@@ -72,15 +100,22 @@ const RESPONSES_AUDIO_DATA_URL_MAX_LENGTH = 50 * 1024 * 1024;
 async function responsesInputAudioPart(
     file: DataSource,
     mimeType: string,
+    provider: string,
     signal?: AbortSignal,
 ): Promise<ResponseInputAudioURL> {
     if (mimeType === 'audio/pcm' || mimeType === 'audio/l16') {
         throw new Error('Responses audio input needs a WAV, MP3, M4A, WebM or Ogg file: raw PCM needs a sample rate');
     }
     const prefix = `data:${RESPONSES_AUDIO_MIME_TYPES[mimeType] ?? mimeType};base64,`;
-    // Read no more than fits the data URL limit, so an oversized file fails before it is held in memory.
-    const maximumBytes = Math.floor((RESPONSES_AUDIO_DATA_URL_MAX_LENGTH - prefix.length) / 4) * 3;
-    const data = await readStreamAsBase64(boundedAudioStream(await file.getStream(), maximumBytes, signal));
+    // On OpenAI, read no more than fits the data URL limit, so an oversized file fails before it is held in memory.
+    // Elsewhere the endpoint's own limit applies; the stream is still checked for binary content and abort.
+    const maximumBytes =
+        provider === 'openai'
+            ? Math.floor((OPENAI_AUDIO_DATA_URL_MAX_LENGTH - prefix.length) / 4) * 3
+            : Number.POSITIVE_INFINITY;
+    const data = await readStreamAsBase64(
+        boundedAudioStream(await openSourceStream(file, signal), maximumBytes, signal),
+    );
     return { type: 'input_audio', audio_url: `${prefix}${data}` };
 }
 
@@ -92,13 +127,13 @@ async function responsesInputAudioPart(
  */
 async function fileToInputContent(
     file: DataSource,
-    audioInput = false,
+    audioProvider?: string,
     signal?: AbortSignal,
 ): Promise<ResponseUserContent | undefined> {
     // The same normalised type the tool-result filter judged, so a kept `IMAGE/PNG` is not dropped here.
     const mimeType = normalizeAttachmentMimeType(file.mime_type);
-    if (audioInput && mimeType.startsWith('audio/')) {
-        return responsesInputAudioPart(file, mimeType, signal);
+    if (audioProvider !== undefined && mimeType.startsWith('audio/')) {
+        return responsesInputAudioPart(file, mimeType, audioProvider, signal);
     }
     if (!mimeType || mimeType.startsWith('image/')) {
         return {
@@ -232,7 +267,7 @@ export async function formatOpenAILikeMultimodalPrompt(
         if (files) {
             for (const file of files) {
                 const sendsAudio = audioInput && msg.role === PromptRole.user;
-                const part = await fileToInputContent(file, sendsAudio, opts.signal);
+                const part = await fileToInputContent(file, sendsAudio ? audioProvider : undefined, opts.signal);
                 if (part) fileParts.push(part);
                 else if (normalizeAttachmentMimeType(file.mime_type).startsWith('audio/')) {
                     // Exception to "preserve supplied input": an audio part the request cannot carry is skipped, as
