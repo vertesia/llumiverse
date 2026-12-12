@@ -2173,6 +2173,13 @@ function responseFinishReason(
     if (tools && tools.length > 0) {
         return 'tool_use';
     }
+    // A model that declines to answer returns a completed response whose message holds a refusal part and no text.
+    // Reported as `stop`, that turn is indistinguishable from an empty answer and the caller ends it in silence.
+    if (
+        response.output.some((item) => item.type === 'message' && item.content.some((part) => part.type === 'refusal'))
+    ) {
+        return 'refusal';
+    }
     if (response.status && response.status !== 'completed') {
         return response.status;
     }

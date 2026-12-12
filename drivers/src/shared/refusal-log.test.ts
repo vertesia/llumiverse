@@ -202,7 +202,7 @@ describe('Bedrock Converse refusal logging', () => {
 });
 
 describe('OpenAI Responses refusal logging', () => {
-    it('logs refusal parts before rejecting a refusal-only response', () => {
+    it('logs refusal parts and reports a refusal for a refusal-only response', () => {
         const logger = testLogger();
         const driver = new OpenAIDriver({ apiKey: 'test-key', logger });
         const refusal = { type: 'refusal', refusal: 'I cannot help with that.' };
@@ -212,9 +212,10 @@ describe('OpenAI Responses refusal logging', () => {
             output: [{ type: 'message', role: 'assistant', content: [refusal] }],
         } as unknown as OpenAI.Responses.Response;
 
-        expect(() => driver.extractDataFromResponse({ model: 'gpt-test' }, response)).toThrow(
-            'Response is not valid: no data',
-        );
+        const completion = driver.extractDataFromResponse({ model: 'gpt-test' }, response);
+
+        expect(completion.finish_reason).toBe('refusal');
+        expect(completion.result).toEqual([]);
         expect(logger.info).toHaveBeenCalledWith(
             expect.objectContaining({
                 provider: 'openai',
