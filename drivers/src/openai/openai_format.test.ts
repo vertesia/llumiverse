@@ -404,6 +404,25 @@ describe('formatOpenAILikeMultimodalPrompt - audio input', () => {
         );
     });
 
+    it('rejects and cancels the stream when the caller aborts while the audio source starts opening', async () => {
+        const controller = new AbortController();
+        const cancel = vi.fn();
+        const audio = {
+            ...source('call.wav', 'audio/wav'),
+            getStream: vi.fn(async () => {
+                controller.abort(new Error('caller aborted'));
+                return new ReadableStream<Uint8Array>({ cancel });
+            }),
+        } as DataSource;
+        await expect(
+            formatOpenAILikeMultimodalPrompt([userSegment([audio])], {
+                ...options('gpt-6.3-astra'),
+                signal: controller.signal,
+            }),
+        ).rejects.toThrow('caller aborted');
+        await vi.waitFor(() => expect(cancel).toHaveBeenCalled());
+    });
+
     it('stops waiting for an audio source that never opens when the caller aborts', async () => {
         const controller = new AbortController();
         let resolveStream: (stream: ReadableStream<Uint8Array>) => void = () => {};

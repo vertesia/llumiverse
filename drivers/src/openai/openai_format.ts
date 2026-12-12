@@ -74,17 +74,21 @@ const OPENAI_AUDIO_DATA_URL_MAX_LENGTH = 50 * 1024 * 1024;
 async function openSourceStream(file: DataSource, signal?: AbortSignal): Promise<ReadableStream<Uint8Array | string>> {
     if (!signal) return file.getStream();
     signal.throwIfAborted();
-    const opening = file.getStream();
+    // Listen before opening, so an abort raised while `getStream()` starts is not missed.
     let onAbort = () => {};
     const aborted = new Promise<never>((_, reject) => {
         onAbort = () => reject(signal.reason);
         signal.addEventListener('abort', onAbort, { once: true });
     });
+    aborted.catch(() => undefined);
+    let opening: Promise<ReadableStream<Uint8Array | string>> | undefined;
     try {
-        return await Promise.race([opening, aborted]);
+        opening = file.getStream();
+        if (signal.aborted) throw signal.reason;
+        return await Promise.race([aborted, opening]);
     } catch (error) {
         if (signal.aborted) {
-            opening.then((stream) => stream.cancel(signal.reason)).catch(() => undefined);
+            opening?.then((stream) => stream.cancel(signal.reason)).catch(() => undefined);
         }
         throw error;
     } finally {

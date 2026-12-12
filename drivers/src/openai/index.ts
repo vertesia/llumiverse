@@ -72,7 +72,12 @@ import { mergeOpenAIExtraBody, type OpenAIExtraBody } from './extra_body.js';
 import { canStreamImage, imageDataUrl, imageRequest } from './images.js';
 import { logOpenAIInputTransformations } from './input-transformations.js';
 import { OpenAICompatibleDriverBase } from './openai_compatible.js';
-import { formatOpenAILikeMultimodalPrompt, getImageMasks, omitUnreadableToolOutputParts } from './openai_format.js';
+import {
+    formatOpenAIDebugPrompt,
+    formatOpenAILikeMultimodalPrompt,
+    getImageMasks,
+    omitUnreadableToolOutputParts,
+} from './openai_format.js';
 import { openAIResponsesContextManagement, trimOpenAIConversationToCompaction } from './responses-compaction.js';
 import { formatOpenAISchema } from './schema.js';
 import {
@@ -836,6 +841,11 @@ export abstract class OpenAIResponsesDriverBase extends OpenAICompatibleDriverBa
         | Providers.togetherai;
     abstract service: OpenAI | AzureOpenAI;
     private readonly responsesProtocol: OpenAIResponsesProtocol;
+
+    /** The prompt with inline image, file and audio data truncated, safe to log or keep with a failed completion. */
+    override formatDebugPrompt(prompt: ResponseInputItem[]): ResponseInputItem[] {
+        return formatOpenAIDebugPrompt(prompt);
+    }
 
     protected isFileAudioModel(model: string): boolean {
         return (
