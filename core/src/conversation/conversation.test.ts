@@ -296,6 +296,35 @@ describe('editConversation across all 5 native formats', () => {
         expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
     });
 
+    it('accepts an Anthropic conversation holding a stored mid-conversation system message', () => {
+        const conv = makeAnthropicConversation(true);
+        // Claude drivers announce tool changes in a system message between a user turn and the next assistant turn.
+        conv.messages.splice(3, 0, {
+            role: 'system',
+            content: [{ type: 'tool_addition', tool: { type: 'tool_reference', tool_name: 'search_documents' } }],
+        });
+        expect(validateConversation(conv, { format: 'anthropic' }).valid).toBe(true);
+
+        const res = editConversation(conv, [{ op: 'strip_media', from: 2, to: 2 }], {
+            format: 'anthropic',
+            protected_from_turn: 6,
+        });
+        expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
+    });
+
+    it('still rejects consecutive Anthropic user turns around a system message', () => {
+        const conv = {
+            messages: [
+                { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
+                { role: 'system', content: [{ type: 'text', text: 'note' }] },
+                { role: 'user', content: [{ type: 'text', text: 'Again' }] },
+            ],
+        };
+        const validation = validateConversation(conv, { format: 'anthropic' });
+        expect(validation.issues.map((i) => i.code)).toContain('INVALID_ROLE_ALTERNATION');
+        expect(validation.issues.map((i) => i.code)).not.toContain('INVALID_STRUCTURE');
+    });
+
     it('rejects splitting a tool pair when on_split_tool_pair is "reject"', () => {
         const conv = makeAnthropicConversation(false);
         expect(() =>

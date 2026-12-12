@@ -281,7 +281,7 @@ const anthropicAdapter: FormatAdapter = {
         for (let i = 0; i < items.length; i++) {
             const item = items[i];
             const role = nonEmptyString(item.role);
-            if (role !== 'user' && role !== 'assistant') {
+            if (role !== 'user' && role !== 'assistant' && role !== 'system') {
                 issues.push({
                     code: 'INVALID_STRUCTURE',
                     message: `Anthropic message at index ${i} has invalid role "${String(item.role)}"`,
@@ -289,14 +289,16 @@ const anthropicAdapter: FormatAdapter = {
                 });
                 continue;
             }
-            if (prevRole && prevRole === role) {
+            // A mid-conversation system message (the Claude drivers store tool changes this way) sits between a user
+            // turn and the next assistant turn: it takes no part in user/assistant alternation.
+            if (role !== 'system' && prevRole && prevRole === role) {
                 issues.push({
                     code: 'INVALID_ROLE_ALTERNATION',
                     message: `Consecutive "${role}" messages at index ${i - 1} and ${i}`,
                     turn_index: i,
                 });
             }
-            prevRole = role;
+            if (role !== 'system') prevRole = role;
 
             if (typeof item.content === 'string') {
                 if (item.content.length === 0) {
