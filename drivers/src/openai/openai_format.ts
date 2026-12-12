@@ -168,7 +168,12 @@ function inputTextParts(parts: ResponseUserContent[]): OpenAI.Responses.Response
     return parts.filter((part): part is OpenAI.Responses.ResponseInputText => part.type === 'input_text');
 }
 
-/** A content part with its inline image, file or audio data truncated; other parts are returned unchanged. */
+const AUDIO_OMITTED_FOR_DEBUG = '[audio omitted]';
+
+/**
+ * A content part with its inline image or file data truncated and its audio replaced with a placeholder; other parts
+ * are returned unchanged.
+ */
 function truncateContentPartForDebug(part: unknown): unknown {
     if (!isResponseUserContent(part)) return part;
     const content: ResponseUserContent = part;
@@ -179,12 +184,16 @@ function truncateContentPartForDebug(part: unknown): unknown {
         return { ...content, file_data: truncateDataUrlForDebug(content.file_data) } satisfies ResponseInputContent;
     }
     if (content.type === 'input_audio' && typeof content.audio_url === 'string') {
-        return { ...content, audio_url: truncateDataUrlForDebug(content.audio_url) };
+        // The whole URL is replaced, not parsed: no spelling of a data URL can let the recording through.
+        return { ...content, audio_url: AUDIO_OMITTED_FOR_DEBUG };
     }
     return content;
 }
 
-/** The prompt with inline data truncated in each recognised part, whatever other parts share its message. */
+/**
+ * The prompt with inline image and file data truncated and audio omitted in each recognised part, whatever other
+ * parts share its message.
+ */
 export function formatOpenAIDebugPrompt(prompt: ResponseInputItem[]): ResponseInputItem[] {
     return prompt.map((item) => {
         if (!('content' in item) || !Array.isArray(item.content)) {

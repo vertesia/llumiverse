@@ -353,7 +353,7 @@ describe('OpenAI file audio', () => {
         expect(previous).not.toContain('input_audio');
     });
 
-    it('truncates the audio recording in the driver debug prompt', async () => {
+    it('omits the audio recording in the driver debug prompt', async () => {
         const driver = new OpenAIDriver({ apiKey: 'test' });
         const recording = new Uint8Array(3000).map((_, i) => i % 256);
         const file = { ...source(), getStream: vi.fn(async () => new Blob([recording]).stream()) };
@@ -363,8 +363,8 @@ describe('OpenAI file audio', () => {
         const full = Buffer.from(recording).toString('base64');
         expect(JSON.stringify(prompt)).toContain(full);
         const debug = JSON.stringify(driver.formatDebugPrompt(prompt));
-        expect(debug).toContain('"type":"input_audio"');
-        expect(debug).toContain('data:audio/wav;base64,');
+        expect(debug).toContain('{"type":"input_audio","audio_url":"[audio omitted]"}');
+        expect(debug).not.toContain('base64');
         expect(debug).not.toContain(full);
     });
 
