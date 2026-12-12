@@ -32,10 +32,14 @@ describe('getModelLifecycleDates', () => {
     it('matches Vertex AI resource names and publisher model versions', () => {
         expect(
             getModelLifecycleDates('locations/global/publishers/google/models/gemini-3.6-flash', Providers.vertexai),
-        ).toEqual({ retirement_date: '2026-11-19' });
+        ).toEqual({ retirement_date: '2027-01-28' });
         expect(
             getModelLifecycleDates('publishers/anthropic/models/claude-sonnet-4-5@20250929', Providers.vertexai),
-        ).toEqual({ deprecation_date: '2026-09-29', retirement_date: '2026-11-30' });
+        ).toEqual({ deprecation_date: '2026-09-29', retirement_date: '2026-12-08' });
+        expect(getModelLifecycleDates('publishers/anthropic/models/claude-opus-4-5', Providers.vertexai)).toEqual({
+            deprecation_date: '2026-11-23',
+            retirement_date: '2027-01-22',
+        });
     });
 
     it('does not match a longer model ID that shares a prefix', () => {
@@ -68,6 +72,8 @@ describe('getModelLifecycleDates', () => {
             retirement_date: '2026-11-30',
         });
         expect(getModelLifecycleDates('Phi-4', Providers.azure_foundry)).toEqual({ retirement_date: '2027-01-17' });
+        // The same model retires on a different date on Microsoft Foundry than on Vertex AI.
+        expect(getModelLifecycleDates('claude-sonnet-4-5', Providers.vertexai)?.retirement_date).toBe('2026-12-08');
     });
 
     it('resolves xAI models by ID', () => {
