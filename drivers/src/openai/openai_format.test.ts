@@ -444,8 +444,8 @@ describe('formatOpenAILikeMultimodalPrompt - audio input', () => {
         await vi.waitFor(() => expect(cancel).toHaveBeenCalled());
     });
 
-    it("applies OpenAI's data URL limit only on OpenAI, and recognises a routing variant", async () => {
-        // OpenAI's 50 MiB data URL holds at most 39,321,588 bytes of WAV; 44 MiB exceeds it.
+    it('sets no local size limit, and recognises a routing variant', async () => {
+        // 44 MiB of WAV is over OpenAI's documented 50 MiB data URL limit; the endpoint, not llumiverse, enforces it.
         const chunk = new Uint8Array(4 * 1024 * 1024);
         const large = (): DataSource =>
             ({
@@ -460,9 +460,8 @@ describe('formatOpenAILikeMultimodalPrompt - audio input', () => {
                     });
                 }),
             }) as DataSource;
-        await expect(
-            formatOpenAILikeMultimodalPrompt([userSegment([large()])], options('gpt-6.3-astra')),
-        ).rejects.toThrow('byte limit');
+        const direct = await formatOpenAILikeMultimodalPrompt([userSegment([large()])], options('gpt-6.3-astra'));
+        expect((direct[0] as { content: Array<{ type: string }> }).content[0].type).toBe('input_audio');
         const model = 'openai/gpt-6.3-astra:nitro';
         const compatible = await formatOpenAILikeMultimodalPrompt(
             [userSegment([large()])],

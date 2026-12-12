@@ -62,12 +62,6 @@ const RESPONSES_AUDIO_MIME_TYPES: Record<string, string> = {
 const RESPONSES_AUDIO_PROVIDERS: readonly string[] = ['openai', 'openai_compatible'];
 
 /**
- * OpenAI's documented limit of an inline audio data URL, prefix and base64 payload included. Applied on the `openai`
- * provider only: another OpenAI-compatible endpoint sets its own limit and validates the request itself.
- */
-const OPENAI_AUDIO_DATA_URL_MAX_LENGTH = 50 * 1024 * 1024;
-
-/**
  * Open a data source's stream, giving up when the caller aborts: a source that waits for a remote host may never
  * answer. A stream that arrives after the abort is cancelled.
  */
@@ -104,21 +98,16 @@ async function openSourceStream(file: DataSource, signal?: AbortSignal): Promise
 async function responsesInputAudioPart(
     file: DataSource,
     mimeType: string,
-    provider: string,
     signal?: AbortSignal,
 ): Promise<ResponseInputAudioURL> {
     if (mimeType === 'audio/pcm' || mimeType === 'audio/l16') {
         throw new Error('Responses audio input needs a WAV, MP3, M4A, WebM or Ogg file: raw PCM needs a sample rate');
     }
     const prefix = `data:${RESPONSES_AUDIO_MIME_TYPES[mimeType] ?? mimeType};base64,`;
-    // On OpenAI, read no more than fits the data URL limit, so an oversized file fails before it is held in memory.
-    // Elsewhere the endpoint's own limit applies; the stream is still checked for binary content and abort.
-    const maximumBytes =
-        provider === 'openai'
-            ? Math.floor((OPENAI_AUDIO_DATA_URL_MAX_LENGTH - prefix.length) / 4) * 3
-            : Number.POSITIVE_INFINITY;
+    // No local size limit: the endpoint, which may be OpenAI or a proxy, validates the size, as for images and PDFs.
+    // The stream is still checked for binary content and abort.
     const data = await readStreamAsBase64(
-        boundedAudioStream(await openSourceStream(file, signal), maximumBytes, signal),
+        boundedAudioStream(await openSourceStream(file, signal), Number.POSITIVE_INFINITY, signal),
     );
     return { type: 'input_audio', audio_url: `${prefix}${data}` };
 }
@@ -137,7 +126,7 @@ async function fileToInputContent(
     // The same normalised type the tool-result filter judged, so a kept `IMAGE/PNG` is not dropped here.
     const mimeType = normalizeAttachmentMimeType(file.mime_type);
     if (audioProvider !== undefined && mimeType.startsWith('audio/')) {
-        return responsesInputAudioPart(file, mimeType, audioProvider, signal);
+        return responsesInputAudioPart(file, mimeType, signal);
     }
     if (!mimeType || mimeType.startsWith('image/')) {
         return {
