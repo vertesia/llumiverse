@@ -704,6 +704,17 @@ describe('Bedrock Z.AI GLM reasoning effort', () => {
         },
     );
 
+    it('reads the GLM levels from the backing model of an application inference profile', () => {
+        const id = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/team-coder';
+        const base_model_id = 'arn:aws:bedrock:us-east-1::foundation-model/zai.glm-5.4';
+        const effort = getOptions({ id, base_model_id }, Providers.bedrock).options.find(
+            (item) => item.name === 'effort',
+        );
+        if (effort?.type !== OptionType.enum) throw new Error('Missing effort option');
+        expect(Object.values(effort.enum)).toEqual(['low', 'high', 'max']);
+        expect(effortValues(id)).toBeUndefined();
+    });
+
     it('keeps the base Converse options alongside effort', () => {
         const options = getOptions('global.zai.glm-5.4', Providers.bedrock);
         expect(options._option_id).toBe('bedrock-converse');

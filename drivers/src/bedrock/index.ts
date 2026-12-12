@@ -1590,7 +1590,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         const incomingConversation = this.converseConversation(options, 'execute');
         const conversation = updateConversation(incomingConversation, conversePrompt);
 
-        const payload = this.preparePayload(conversation, options);
+        const payload = this.preparePayload(conversation, options, await this.resolveBaseModel(options.model, signal));
         const executorScope = this.getScopedExecutor(options);
 
         let res: ConverseResponse;
@@ -1762,7 +1762,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         const incomingConversation = this.converseConversation(options, 'stream');
         const conversation = updateConversation(incomingConversation, conversePrompt);
 
-        const payload = this.preparePayload(conversation, options);
+        const payload = this.preparePayload(conversation, options, await this.resolveBaseModel(options.model, signal));
         const executorScope = this.getScopedExecutor(options);
         const response = signal
             ? executorScope.executor.converseStream({ ...payload }, { abortSignal: signal })
@@ -1816,7 +1816,11 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             });
     }
 
-    preparePayload(prompt: ConverseRequest, options: ExecutionOptions) {
+    /**
+     * @param baseModel The foundation model behind `options.model` (see resolveBaseModel). The request still names
+     * `options.model`; the base model only identifies the family where an opaque ARN cannot.
+     */
+    preparePayload(prompt: ConverseRequest, options: ExecutionOptions, baseModel: string = options.model) {
         const model_options: TextFallbackOptions = (options.model_options as TextFallbackOptions) ?? {
             _option_id: 'text-fallback',
         };
@@ -1866,7 +1870,18 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
             : undefined;
         const hasSamplingRestriction = claudeThinking.hasSamplingRestriction;
 
-        if (isBedrockErgoModel(options.model)) {
+        if (baseModel.includes('zai.glm-')) {
+            // GLM on Bedrock reads effort from `reasoning_effort` in additionalModelRequestFields. A supplied effort is
+            // sent on every GLM version so Bedrock validates it; omission keeps the provider default. The backing
+            // model identifies GLM, so an application inference profile (an opaque ARN) keeps the caller's effort.
+            // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-zai-glm-5-4.html
+            const effort = resolveOpenAIEffort(
+                options.model_options as BedrockConverseOptions | undefined,
+                this.logger,
+                options.model,
+            );
+            additionalField = { ...(effort !== undefined && { reasoning_effort: effort }) };
+        } else if (isBedrockErgoModel(options.model)) {
             // Ergo uses native structured output (outputConfig), never JSON prefill. AWS documents effort only for
             // its OpenAI-compatible APIs. Verified live: Converse validates `reasoning.effort` (as for GPT and Grok)
             // and ignores `reasoning_effort` and `reasoningConfig`. Omission keeps the provider default.
@@ -2034,16 +2049,6 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                 options.model,
             );
             additionalField = { ...(effort !== undefined && { reasoning: { effort } }) };
-        } else if (options.model.includes('zai.glm-')) {
-            // GLM on Bedrock reads effort from `reasoning_effort` in additionalModelRequestFields. A supplied effort is
-            // sent on every GLM version so Bedrock validates it; omission keeps the provider default.
-            // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-zai-glm-5-4.html
-            const effort = resolveOpenAIEffort(
-                options.model_options as BedrockConverseOptions | undefined,
-                this.logger,
-                options.model,
-            );
-            additionalField = { ...(effort !== undefined && { reasoning_effort: effort }) };
         } else if (options.model.includes('gpt-oss')) {
             const gptOssOptions = model_options as ModelOptions as BedrockGptOssOptions;
             additionalField = {

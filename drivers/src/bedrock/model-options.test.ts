@@ -1,4 +1,5 @@
-import type { ModelOptions } from '@llumiverse/common';
+import type { ConverseRequest } from '@aws-sdk/client-bedrock-runtime';
+import { type ModelOptions, PromptRole, type PromptSegment } from '@llumiverse/common';
 import { describe, expect, it, vi } from 'vitest';
 import { BedrockDriver } from './index.js';
 
@@ -110,6 +111,7 @@ describe('Bedrock Converse Grok options', () => {
 });
 
 describe('Bedrock Converse Z.AI GLM options', () => {
+    const segments: PromptSegment[] = [{ role: PromptRole.user, content: 'hello' }];
     const prepare = (model: string, model_options: ModelOptions) =>
         new BedrockDriver({ region: 'us-east-1' }).preparePayload(
             { modelId: model, messages: [{ role: 'user', content: [{ text: 'hello' }] }] },
@@ -135,6 +137,37 @@ describe('Bedrock Converse Z.AI GLM options', () => {
     it('passes a supplied effort through for Bedrock to validate, even outside the documented levels', () => {
         const request = prepare('global.zai.glm-5.4', { _option_id: 'bedrock-converse', effort: 'medium' });
         expect(request.additionalModelRequestFields).toEqual({ reasoning_effort: 'medium' });
+    });
+
+    it('identifies GLM behind an application inference profile and keeps the profile ARN as the model', async () => {
+        const arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/team-coder';
+        const converse = vi.fn(async (_request: ConverseRequest) => ({
+            $metadata: {},
+            output: { message: { role: 'assistant' as const, content: [{ text: 'ok' }] } },
+            stopReason: 'end_turn' as const,
+            usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+            metrics: { latencyMs: 1 },
+        }));
+        const getInferenceProfile = vi.fn(async () => ({
+            models: [{ modelArn: 'arn:aws:bedrock:us-east-1::foundation-model/zai.glm-5.4' }],
+        }));
+        const driver = new BedrockDriver({ region: 'us-east-1' });
+        Object.defineProperty(driver, 'getExecutor', { value: () => ({ converse, destroy: vi.fn() }) });
+        Object.defineProperty(driver, 'getService', { value: () => ({ getInferenceProfile }) });
+        const options = {
+            model: arn,
+            model_options: { _option_id: 'bedrock-converse' as const, effort: 'low' as const },
+        };
+
+        await driver.requestTextCompletion(await driver.createPrompt(segments, options), options);
+
+        expect(converse).toHaveBeenCalledOnce();
+        expect(converse.mock.calls[0][0]).toMatchObject({
+            modelId: arn,
+            additionalModelRequestFields: { reasoning_effort: 'low' },
+        });
+        // Resolved once for the prompt, then read from the cache for the request.
+        expect(getInferenceProfile).toHaveBeenCalledOnce();
     });
 
     it.each(['us.zai.glm-5.4', 'global.zai.glm-5.3', 'zai.glm-5'])(

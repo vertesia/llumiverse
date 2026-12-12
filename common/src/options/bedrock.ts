@@ -393,7 +393,9 @@ export function getBedrockOptions(model: string, option?: ModelOptions, baseMode
             };
         }
 
-        const glmEffortLevels = getBedrockGlmEffortLevels(model);
+        // An application inference profile is an opaque ARN; its backing model, when known, identifies GLM.
+        const glmEffortLevels =
+            getBedrockGlmEffortLevels(model) ?? (baseModelId ? getBedrockGlmEffortLevels(baseModelId) : undefined);
         if (glmEffortLevels) {
             // GLM takes effort through Converse `additionalModelRequestFields.reasoning_effort`. No default is
             // advertised, so an omitted effort keeps the provider default (`max`).
