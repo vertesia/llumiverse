@@ -5,7 +5,6 @@ import {
     type CompletionChunkObject,
     type CompletionResult,
     type CompletionStream,
-    type DataSource,
     type DecisionsOptions,
     type DecisionsResult,
     type DriverCompletionStream,
@@ -49,9 +48,6 @@ import {
     type TextFallbackOptions,
     type ToolDefinition,
     type ToolUse,
-    type TrainingJob,
-    TrainingJobStatus,
-    type TrainingOptions,
     type TrainingPromptOptions,
     truncateLargeTextInConversation,
     unwrapConversationArray,
@@ -332,15 +328,6 @@ function getPromptCacheRequestOptions(
     }
     return { prompt_cache_options: options, prompt_cache_retention: cacheTtl };
 }
-
-//TODO: Do we need a list?, replace with if statements and modernize?
-const supportFineTunning = new Set([
-    'gpt-3.5-turbo-1106',
-    'gpt-3.5-turbo-0613',
-    'babbage-002',
-    'davinci-002',
-    'gpt-4-0613',
-]);
 
 export interface OpenAIResponsesDriverBaseOptions extends DriverOptions {}
 
@@ -963,32 +950,6 @@ export abstract class OpenAIResponsesDriverBase extends OpenAICompatibleDriverBa
         }
     }
 
-    async startTraining(dataset: DataSource, options: TrainingOptions): Promise<TrainingJob> {
-        const url = await dataset.getURL();
-        const file = await this.service.files.create({
-            file: await fetch(url),
-            purpose: 'fine-tune',
-        });
-
-        const job = await this.service.fineTuning.jobs.create({
-            training_file: file.id,
-            model: options.model,
-            hyperparameters: options.params,
-        });
-
-        return jobInfo(job);
-    }
-
-    async cancelTraining(jobId: string): Promise<TrainingJob> {
-        const job = await this.service.fineTuning.jobs.cancel(jobId);
-        return jobInfo(job);
-    }
-
-    async getTrainingJob(jobId: string): Promise<TrainingJob> {
-        const job = await this.service.fineTuning.jobs.retrieve(jobId);
-        return jobInfo(job);
-    }
-
     // ========= management API =============
 
     async validateConnection(): Promise<boolean> {
@@ -998,10 +959,6 @@ export abstract class OpenAIResponsesDriverBase extends OpenAICompatibleDriverBa
         } catch {
             return false;
         }
-    }
-
-    listTrainableModels(): Promise<AIModel[]> {
-        return this._listModels((m) => supportFineTunning.has(m.id));
     }
 
     async listModels(): Promise<AIModel[]> {
@@ -1409,32 +1366,6 @@ export function formatOpenAIResponsesPrompt(
         result_schema: resultSchema,
         resultSchemaPosition: schemaSuffix ? 'suffix' : undefined,
     });
-}
-
-function jobInfo(job: OpenAI.FineTuning.Jobs.FineTuningJob): TrainingJob {
-    //validating_files`, `queued`, `running`, `succeeded`, `failed`, or `cancelled`.
-    const jobStatus = job.status;
-    let status = TrainingJobStatus.running;
-    let details: string | undefined;
-    if (jobStatus === 'succeeded') {
-        status = TrainingJobStatus.succeeded;
-    } else if (jobStatus === 'failed') {
-        status = TrainingJobStatus.failed;
-        details = job.error
-            ? `${job.error.code} - ${job.error.message} ${job.error.param ? ` [${job.error.param}]` : ''}`
-            : 'error';
-    } else if (jobStatus === 'cancelled') {
-        status = TrainingJobStatus.cancelled;
-    } else {
-        status = TrainingJobStatus.running;
-        details = jobStatus;
-    }
-    return {
-        id: job.id,
-        model: job.fine_tuned_model || undefined,
-        status,
-        details,
-    };
 }
 
 function completionResultsToText(completionResults: CompletionResult[] | undefined): string {
