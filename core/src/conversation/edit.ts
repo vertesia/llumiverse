@@ -172,8 +172,12 @@ export function editConversation(
     const isTailProtected = (turnIdx: number): boolean =>
         protectedFromTurn !== undefined && turnIdx >= protectedFromTurn;
 
+    // A system message stored inside Anthropic messages is a Claude tool change carrying tool definitions: dropping it
+    // loses the tool, so it stays protected even when the initial request is not.
+    const isToolChangeTurn = (turnIdx: number): boolean => format === 'anthropic' && turns[turnIdx]?.role === 'system';
+
     const isDropProtected = (turnIdx: number): boolean => {
-        if (isTailProtected(turnIdx)) return true;
+        if (isTailProtected(turnIdx) || isToolChangeTurn(turnIdx)) return true;
         if (protectInitial) {
             if (turnIdx === initialUserTurn) return true;
             if (turns[turnIdx]?.role === 'system') return true;
@@ -295,9 +299,11 @@ export function editConversation(
                     if (isDropProtected(t)) {
                         const reason = isTailProtected(t)
                             ? `protected tail (turn >= ${protectedFromTurn})`
-                            : t === initialUserTurn
-                              ? 'initial user request (set protect_initial_request: false to override)'
-                              : 'system message';
+                            : isToolChangeTurn(t)
+                              ? 'tool change message'
+                              : t === initialUserTurn
+                                ? 'initial user request (set protect_initial_request: false to override)'
+                                : 'system message';
                         throw new ConversationEditError(
                             'PROTECTED_TURN',
                             `${op.op} [${resolved.from}..${resolved.to}] touches turn ${t}, which is protected (${reason}).`,
@@ -466,8 +472,12 @@ export function editConversation(
         for (let t = span.from; t <= span.to; t++) affected.push(t);
 
         if (span.op === 'summarize_range') {
-            const prevRole = span.from > 0 ? turns[span.from - 1].role : undefined;
-            const nextRole = span.to + 1 < turns.length ? turns[span.to + 1].role : undefined;
+            // System turns take no part in alternation: look past them for the neighbouring conversation turns.
+            const prevRole = turns
+                .slice(0, span.from)
+                .reverse()
+                .find((t) => t.role !== 'system')?.role;
+            const nextRole = turns.slice(span.to + 1).find((t) => t.role !== 'system')?.role;
             // Choose 'assistant' when sandwiched between two 'user' turns to keep strict alternation clean.
             const preferredRole: 'user' | 'assistant' =
                 adapter.requiresRoleAlternation && prevRole === 'user' && nextRole === 'user' ? 'assistant' : 'user';

@@ -367,6 +367,65 @@ describe('editConversation across all 5 native formats', () => {
         const validation = validateConversation(conv, { format: 'anthropic' });
         expect(validation.issues.map((i) => i.code)).toContain('INVALID_ROLE_ALTERNATION');
         expect(validation.issues.map((i) => i.code)).not.toContain('INVALID_STRUCTURE');
+        expect(validation.issues.find((i) => i.code === 'INVALID_ROLE_ALTERNATION')?.message).toContain(
+            'index 0 and 2',
+        );
+    });
+
+    it('protects a stored Anthropic system message even without initial-request protection', () => {
+        const conv = makeAnthropicConversation(true);
+        conv.messages.splice(3, 0, {
+            role: 'system',
+            content: [{ type: 'tool_addition', tool: { type: 'tool_reference', tool_name: 'search_documents' } }],
+        });
+        expect(() =>
+            editConversation(conv, [{ op: 'drop_turns', from: 3, to: 3 }], {
+                format: 'anthropic',
+                protect_initial_request: false,
+                protected_from_turn: 6,
+            }),
+        ).toThrow(/tool change message/);
+    });
+
+    describe('Anthropic edits around a stored system message', () => {
+        const makeConv = () => ({
+            messages: [
+                { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
+                {
+                    role: 'system',
+                    content: [
+                        { type: 'tool_addition', tool: { type: 'tool_reference', tool_name: 'search_documents' } },
+                    ],
+                },
+                { role: 'assistant', content: [{ type: 'text', text: 'One' }] },
+                { role: 'user', content: [{ type: 'text', text: 'Two' }] },
+                { role: 'assistant', content: [{ type: 'text', text: 'Three' }] },
+            ],
+        });
+
+        it('merges the user turns a dropped reply leaves on either side of the system message', () => {
+            const res = editConversation(makeConv(), [{ op: 'drop_turns', from: 2, to: 2 }], {
+                format: 'anthropic',
+                protected_from_turn: 4,
+            });
+            const messages = (res.conversation as { messages: Array<{ role: string; content: unknown }> }).messages;
+            expect(messages.map((m) => m.role)).toEqual(['user', 'system', 'assistant']);
+            expect(messages[0].content).toEqual([
+                { type: 'text', text: 'Hi' },
+                { type: 'text', text: 'Two' },
+            ]);
+            expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
+        });
+
+        it('summarizes a reply after the system message as an assistant turn', () => {
+            const res = editConversation(makeConv(), [{ op: 'summarize_range', from: 2, to: 2, summary: 'S' }], {
+                format: 'anthropic',
+                protected_from_turn: 4,
+            });
+            const messages = (res.conversation as { messages: Array<{ role: string }> }).messages;
+            expect(messages.map((m) => m.role)).toEqual(['user', 'system', 'assistant', 'user', 'assistant']);
+            expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
+        });
     });
 
     it('rejects splitting a tool pair when on_split_tool_pair is "reject"', () => {

@@ -264,17 +264,21 @@ const anthropicAdapter: FormatAdapter = {
 
     repairAlternation(items) {
         const merged: UnknownRecord[] = [];
+        // The last user/assistant message: system messages (Claude tool changes) take no part in alternation, so two
+        // same-role turns separated only by system messages are merged, and the system messages then follow them,
+        // where the Claude driver places tool changes on replay. Adjacent system messages stay separate: the driver
+        // reconciles opposing tool changes only across separate messages.
+        let prevTurn: UnknownRecord | undefined;
         for (const item of items) {
             const blocks = normalizeAnthropicContent(item.content);
             if (blocks.length === 0) continue;
-            const prev = merged[merged.length - 1];
-            // Adjacent system messages stay separate: the Claude driver reconciles opposing tool changes only
-            // across separate messages.
-            if (prev && prev.role === item.role && item.role !== 'system') {
-                prev.content = [...normalizeAnthropicContent(prev.content), ...blocks];
-            } else {
-                merged.push({ ...item, content: typeof item.content === 'string' ? item.content : blocks });
+            if (item.role !== 'system' && prevTurn && prevTurn.role === item.role) {
+                prevTurn.content = [...normalizeAnthropicContent(prevTurn.content), ...blocks];
+                continue;
             }
+            const next = { ...item, content: typeof item.content === 'string' ? item.content : blocks };
+            merged.push(next);
+            if (item.role !== 'system') prevTurn = next;
         }
         return merged;
     },
@@ -282,6 +286,7 @@ const anthropicAdapter: FormatAdapter = {
     validateItems(items) {
         const issues: ValidationIssue[] = [];
         let prevRole: string | undefined;
+        let prevIndex = -1;
         for (let i = 0; i < items.length; i++) {
             const item = items[i];
             const role = nonEmptyString(item.role);
@@ -298,11 +303,14 @@ const anthropicAdapter: FormatAdapter = {
             if (role !== 'system' && prevRole && prevRole === role) {
                 issues.push({
                     code: 'INVALID_ROLE_ALTERNATION',
-                    message: `Consecutive "${role}" messages at index ${i - 1} and ${i}`,
+                    message: `Consecutive "${role}" messages at index ${prevIndex} and ${i}`,
                     turn_index: i,
                 });
             }
-            if (role !== 'system') prevRole = role;
+            if (role !== 'system') {
+                prevRole = role;
+                prevIndex = i;
+            }
 
             if (typeof item.content === 'string') {
                 if (item.content.length === 0) {
