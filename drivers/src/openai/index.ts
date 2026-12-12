@@ -48,6 +48,7 @@ import {
     type TextFallbackOptions,
     type ToolDefinition,
     type ToolUse,
+    type TrainingPromptOptions,
     truncateLargeTextInConversation,
     unwrapConversationArray,
 } from '@llumiverse/core';
@@ -938,6 +939,15 @@ export abstract class OpenAIResponsesDriverBase extends OpenAICompatibleDriverBa
         options: ExecutionOptions,
     ): ResponseInputItem[] | undefined {
         return buildOpenAIResponsesStreamingConversation(this.provider, prompt, result, toolUse, options);
+    }
+
+    createTrainingPrompt(options: TrainingPromptOptions): Promise<string> {
+        if (options.model.includes('gpt')) {
+            return super.createTrainingPrompt(options);
+        } else {
+            // babbage, davinci not yet implemented
+            throw new Error(`Unsupported model for training: ${options.model}`);
+        }
     }
 
     // ========= management API =============
