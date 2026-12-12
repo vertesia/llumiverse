@@ -263,38 +263,41 @@ const anthropicAdapter: FormatAdapter = {
     },
 
     repairAlternation(items) {
-        // System messages (Claude tool changes) take no part in alternation, and each one belongs after a user turn,
-        // before the assistant turn it applies to, as the Claude driver places them on replay. So same-role turns are
-        // merged as if the system messages were absent, and each system message is put back just before the next
-        // assistant turn: it then still precedes the tool calls it defines, and never splits a call from its result.
-        // Adjacent system messages stay separate: the driver reconciles opposing tool changes only across messages.
+        // System messages (Claude tool changes) take no part in alternation and never move: each stays where the
+        // driver placed it, after a user turn and before the assistant turn it applies to. Same-role turns are
+        // merged as if they were absent, like the Claude driver does on replay: user content merges back across
+        // them, with tool results first, as Claude requires. Two assistant turns are not merged across one: that
+        // would move a tool call before the change defining it, or the change before a compaction block. A
+        // continuation user turn goes before the change instead, as the driver inserts one. Adjacent system
+        // messages stay separate: the driver reconciles opposing tool changes only across separate messages.
         const merged: UnknownRecord[] = [];
-        let pending: UnknownRecord[] = [];
         let prevTurn: UnknownRecord | undefined;
         for (const item of items) {
             const blocks = normalizeAnthropicContent(item.content);
             if (blocks.length === 0) continue;
             const next = { ...item, content: typeof item.content === 'string' ? item.content : blocks };
             if (item.role === 'system') {
-                pending.push(next);
+                merged.push(next);
                 continue;
             }
             if (prevTurn && prevTurn.role === item.role) {
-                prevTurn.content = [...normalizeAnthropicContent(prevTurn.content), ...blocks];
-                if (item.role === 'assistant' && pending.length > 0) {
-                    merged.splice(merged.lastIndexOf(prevTurn), 0, ...pending);
-                    pending = [];
+                const firstSystem = merged.indexOf(prevTurn) + 1;
+                if (item.role === 'user' || firstSystem === merged.length) {
+                    const content = [...normalizeAnthropicContent(prevTurn.content), ...blocks];
+                    prevTurn.content =
+                        item.role === 'user'
+                            ? [
+                                  ...content.filter((b) => b.type === 'tool_result'),
+                                  ...content.filter((b) => b.type !== 'tool_result'),
+                              ]
+                            : content;
+                    continue;
                 }
-                continue;
-            }
-            if (item.role === 'assistant') {
-                merged.push(...pending);
-                pending = [];
+                merged.splice(firstSystem, 0, { role: 'user', content: [{ type: 'text', text: 'Continue.' }] });
             }
             merged.push(next);
             prevTurn = next;
         }
-        merged.push(...pending);
         return merged;
     },
 

@@ -417,7 +417,7 @@ describe('editConversation across all 5 native formats', () => {
             expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
         });
 
-        it('keeps the tool change before the assistant turn that calls the tool when assistants merge', () => {
+        it('separates assistant turns around a tool change with a continuation turn instead of merging them', () => {
             const conv = {
                 messages: [
                     { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
@@ -441,8 +441,37 @@ describe('editConversation across all 5 native formats', () => {
                 protected_from_turn: 5,
             });
             const messages = (res.conversation as { messages: Array<{ role: string }> }).messages;
-            expect(messages.map((m) => m.role)).toEqual(['user', 'system', 'assistant', 'user']);
+            expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'system', 'assistant', 'user']);
+            expect(messages[2]).toEqual({ role: 'user', content: [{ type: 'text', text: 'Continue.' }] });
             expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
+        });
+
+        it('puts tool results first when user turns merge across a tool change', () => {
+            const conv = {
+                messages: [
+                    { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
+                    { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'search', input: {} }] },
+                    { role: 'user', content: [{ type: 'text', text: 'Continue.' }] },
+                    { role: 'system', content: [{ type: 'tool_removal', tool_name: 'search' }] },
+                    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'ok' }] },
+                    { role: 'assistant', content: [{ type: 'text', text: 'Done' }] },
+                ],
+            };
+            const res = editConversation(conv, [{ op: 'strip_media', from: 0, to: 0 }], {
+                format: 'anthropic',
+                protected_from_turn: 5,
+            });
+            const messages = (res.conversation as { messages: Array<{ role: string; content: unknown }> }).messages;
+            expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'system', 'assistant']);
+            expect(messages[2].content).toEqual([
+                { type: 'tool_result', tool_use_id: 'call_1', content: 'ok' },
+                { type: 'text', text: 'Continue.' },
+            ]);
+            expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
+        });
+
+        it('still detects the Anthropic format from a tool change once the Claude metadata is gone', () => {
+            expect(detectConversationFormat(makeConv())).toMatchObject({ format: 'anthropic', confidence: 'exact' });
         });
 
         it('summarizes a reply after the system message as an assistant turn', () => {

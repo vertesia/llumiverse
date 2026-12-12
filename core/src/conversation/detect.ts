@@ -68,6 +68,14 @@ function isOpenAIResponsesItem(item: UnknownRecord): boolean {
     return false;
 }
 
+function isClaudeToolChangeItem(item: UnknownRecord): boolean {
+    return (
+        item.role === 'system' &&
+        Array.isArray(item.content) &&
+        item.content.some((raw) => isRecord(raw) && (raw.type === 'tool_addition' || raw.type === 'tool_removal'))
+    );
+}
+
 function isOpenAIChatItem(item: UnknownRecord): boolean {
     if (
         item.role === 'tool' ||
@@ -195,6 +203,12 @@ export function detectConversationFormat(conversation: unknown, hint?: Conversat
         if (isOpenAIResponsesItem(item)) {
             sawOpenAIResponses = true;
             break;
+        }
+        // A Claude tool change is a system message holding tool_addition / tool_removal blocks: an Anthropic marker,
+        // even once the container's Claude metadata is gone, and not an OpenAI system message.
+        if (isClaudeToolChangeItem(item)) {
+            sawAnthropicBlock = true;
+            continue;
         }
         if (isOpenAIChatItem(item)) {
             sawOpenAIChat = true;

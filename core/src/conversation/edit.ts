@@ -472,15 +472,13 @@ export function editConversation(
         for (let t = span.from; t <= span.to; t++) affected.push(t);
 
         if (span.op === 'summarize_range') {
-            // System turns take no part in alternation: look past them for the neighbouring conversation turns.
-            const prevRole = turns
-                .slice(0, span.from)
-                .reverse()
-                .find((t) => t.role !== 'system')?.role;
-            const nextRole = turns.slice(span.to + 1).find((t) => t.role !== 'system')?.role;
             // Choose 'assistant' when sandwiched between two 'user' turns to keep strict alternation clean.
             const preferredRole: 'user' | 'assistant' =
-                adapter.requiresRoleAlternation && prevRole === 'user' && nextRole === 'user' ? 'assistant' : 'user';
+                adapter.requiresRoleAlternation &&
+                neighbourRole(turns, span.from - 1, -1) === 'user' &&
+                neighbourRole(turns, span.to + 1, 1) === 'user'
+                    ? 'assistant'
+                    : 'user';
             const summaryItem = adapter.createSummaryItem(span.summary ?? '', preferredRole);
             slots[rawStart] = [summaryItem];
             const summaryTokens = Math.ceil((span.summary?.length ?? 0) / 4);
@@ -535,4 +533,12 @@ export function editConversation(
         applied,
         warnings,
     };
+}
+
+/** The role of the first non-system turn from `start` walking by `step`: system turns take no part in alternation. */
+function neighbourRole(turns: readonly IndexedTurn[], start: number, step: 1 | -1): IndexedTurn['role'] | undefined {
+    for (let i = start; i >= 0 && i < turns.length; i += step) {
+        if (turns[i].role !== 'system') return turns[i].role;
+    }
+    return undefined;
 }
