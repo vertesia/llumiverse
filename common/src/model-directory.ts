@@ -2,6 +2,7 @@ import { getModelCapabilitiesAnthropic } from './capability/anthropic.js';
 import { getAzureFoundryModelLimits, getModelCapabilitiesAzureFoundry } from './capability/azure_foundry.js';
 import {
     BEDROCK_ERGO_EFFORT_LEVELS,
+    BEDROCK_GEO_PREFIX,
     getBedrockModelCapabilities,
     getBedrockModelKnowledge,
     isBedrockErgoModel,
@@ -99,7 +100,8 @@ function normalizeSourceModelId(model: string): string {
     const leaf = slash === -1 ? sourceQualified : sourceQualified.slice(slash + 1);
     return (
         leaf
-            .replace(/^(?:global|us|eu|apac)\./, '')
+            // Bedrock cross-Region inference profile (`global.`, `us.`, `jp.`, `us-gov.`, ...).
+            .replace(BEDROCK_GEO_PREFIX, '')
             .replace(/^(?:openai|anthropic|google|xai)\./, '')
             // OpenRouter routing variants (`:batch`, `:free`, ...) select a serving mode, not a different model.
             .replace(/:(?:batch|free|nitro|floor|extended|exacto|online|thinking)$/, '')

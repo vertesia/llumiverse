@@ -63,6 +63,7 @@ import {
     type Logger,
     type ModelOptions,
     type NovaCanvasOptions,
+    normalizeBedrockModelId,
     type PromptSegment,
     Providers,
     parseClaudeVersion,
@@ -213,8 +214,7 @@ function converseFinishReason(reason: string | undefined) {
 const CONVERSE_REFUSAL_STOP_REASONS = new Set<string>([StopReason.CONTENT_FILTERED, StopReason.GUARDRAIL_INTERVENED]);
 
 export function excludesBedrockReasoningReplay(model: string): boolean {
-    const modelId = model.toLowerCase().split('/').pop() ?? '';
-    return /^(?:(?:us|eu|apac)\.)?deepseek\.r1-v1(?::\d+)?$/.test(modelId);
+    return /^deepseek\.r1-v1(?::\d+)?$/.test(normalizeBedrockModelId(model));
 }
 
 function isBedrockReasoningBlock(value: unknown): boolean {
@@ -2519,7 +2519,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         }
         const baseModelLifecycle = (modelIds: (string | undefined)[]): BedrockLifecycleDates => {
             for (const modelId of modelIds) {
-                const lifecycle = modelId ? lifecycleByModelId.get(bedrockBaseModelId(modelId)) : undefined;
+                const lifecycle = modelId ? lifecycleByModelId.get(normalizeBedrockModelId(modelId)) : undefined;
                 if (lifecycle) return lifecycle;
             }
             return {};
@@ -2594,7 +2594,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                 const baseModelArn = isBedrockApplicationInferenceProfile(p.inferenceProfileArn)
                     ? profileModelArns.find((arn) => arn?.includes(':foundation-model/'))
                     : undefined;
-                const baseModelId = baseModelArn ? bedrockBaseModelId(baseModelArn) : undefined;
+                const baseModelId = baseModelArn ? normalizeBedrockModelId(baseModelArn) : undefined;
 
                 const providerName =
                     (baseModelId ? getPublisherKey(baseModelId.split('.')[0]) : undefined) ??
@@ -2661,12 +2661,6 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
 }
 
 type BedrockLifecycleDates = { deprecation_date?: Date; retirement_date?: Date };
-
-/** The foundation model ID behind a model ARN or a cross-region inference profile ID (`us.anthropic.…`). */
-function bedrockBaseModelId(modelId: string): string {
-    const id = modelId.toLowerCase();
-    return id.slice(id.lastIndexOf('/') + 1).replace(/^(?:[a-z]{2}(?:-gov)?|apac|global)\./, '');
-}
 
 function jobInfo(job: GetModelCustomizationJobCommandOutput, jobId: string): TrainingJob {
     const jobStatus = job.status;

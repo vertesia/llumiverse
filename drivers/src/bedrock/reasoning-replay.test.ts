@@ -233,6 +233,8 @@ describe('legacy Converse: Bedrock native reasoning replay', () => {
     it('keeps the DeepSeek replay exclusion narrow', () => {
         expect(excludesBedrockReasoningReplay('deepseek.r1-v1:0')).toBe(true);
         expect(excludesBedrockReasoningReplay('us.deepseek.r1-v1:0')).toBe(true);
+        expect(excludesBedrockReasoningReplay('jp.deepseek.r1-v1:0')).toBe(true);
+        expect(excludesBedrockReasoningReplay('us-gov.deepseek.r1-v1:0')).toBe(true);
         expect(excludesBedrockReasoningReplay('deepseek.v3-v1:0')).toBe(false);
         expect(excludesBedrockReasoningReplay('vendor.deepseek-r1-compatible')).toBe(false);
     });

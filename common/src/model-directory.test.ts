@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { normalizeBedrockModelId } from './capability/bedrock-models.js';
 import { getModelCapabilities } from './capability.js';
 import { resolveModelProfile } from './model-directory.js';
 import { getOptions } from './options.js';
@@ -783,5 +784,31 @@ describe('Thinking Machines Inkling', () => {
 
     it.each(['inklingly-7b', 'blinkling-2'])('does not take %s for Inkling', (model) => {
         expect(resolveModelProfile(model, Providers.openai_compatible).family).not.toBe('inkling');
+    });
+});
+
+describe('Bedrock cross-Region inference profile prefixes', () => {
+    // `global.` and every geographic prefix AWS documents for cross-Region inference profiles, for example
+    // `jp.anthropic.claude-sonnet-5-5` and `ca.anthropic.claude-sonnet-5-5`.
+    // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html
+    const prefixes = ['global', 'us', 'us-gov', 'ca', 'eu', 'apac', 'jp', 'au', 'in'];
+    const base = 'anthropic.claude-sonnet-5-5';
+
+    it.each(prefixes)('resolves the %s. profile to its foundation model', (prefix) => {
+        const id = `${prefix}.${base}`;
+        const arn = `arn:aws:bedrock:us-east-1:123456789012:inference-profile/${id}`;
+        expect(normalizeBedrockModelId(id)).toBe(base);
+        expect(normalizeBedrockModelId(arn)).toBe(base);
+
+        const { model_id: _modelId, ...profile } = resolveModelProfile(id, Providers.bedrock);
+        const { model_id: _baseId, ...baseProfile } = resolveModelProfile(base, Providers.bedrock);
+        expect(profile.canonical_id).toBe('claude-sonnet-5-5');
+        expect(profile).toEqual(baseProfile);
+        expect(resolveModelProfile(arn, Providers.bedrock).canonical_id).toBe('claude-sonnet-5-5');
+        expect(getOptions(id, Providers.bedrock)).toEqual(getOptions(base, Providers.bedrock));
+    });
+
+    it('resolves a geography AWS adds later', () => {
+        expect(resolveModelProfile(`zz.${base}`, Providers.bedrock).canonical_id).toBe('claude-sonnet-5-5');
     });
 });
