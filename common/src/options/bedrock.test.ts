@@ -715,6 +715,17 @@ describe('Bedrock Z.AI GLM reasoning effort', () => {
         expect(effortValues(id)).toBeUndefined();
     });
 
+    it.each([
+        ['us.zai.glm-5.3', ['low', 'medium', 'high', 'xhigh', 'max']],
+        ['global.zai.glm-5.4', ['low', 'high', 'max']],
+        ['global.zai.glm-5.5', ['low', 'high', 'max']],
+        ['zai.glm-5', undefined],
+        ['zai.glm-4.7', undefined],
+    ] as const)('reports the same levels in the model profile for %s', (model, levels) => {
+        expect(resolveModelProfile(model, Providers.bedrock).reasoning_effort_levels).toEqual(levels);
+        expect(effortValues(model)).toEqual(levels);
+    });
+
     it('keeps the base Converse options alongside effort', () => {
         const options = getOptions('global.zai.glm-5.4', Providers.bedrock);
         expect(options._option_id).toBe('bedrock-converse');
