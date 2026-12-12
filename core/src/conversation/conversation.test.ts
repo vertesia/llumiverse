@@ -301,7 +301,7 @@ describe('editConversation across all 5 native formats', () => {
         // Claude drivers announce tool changes in a system message between a user turn and the next assistant turn.
         conv.messages.splice(3, 0, {
             role: 'system',
-            content: [{ type: 'tool_addition', tool: { type: 'tool_reference', tool_name: 'search_documents' } }],
+            content: [{ type: 'tool_addition', tool: { type: 'tool_reference', name: 'search_documents' } }],
         });
         expect(validateConversation(conv, { format: 'anthropic' }).valid).toBe(true);
 
@@ -316,7 +316,7 @@ describe('editConversation across all 5 native formats', () => {
         const conv = makeAnthropicConversation(true);
         conv.messages.splice(3, 0, {
             role: 'system',
-            content: [{ type: 'tool_addition', tool: { type: 'tool_reference', tool_name: 'search_documents' } }],
+            content: [{ type: 'tool_addition', tool: { type: 'tool_reference', name: 'search_documents' } }],
         });
         const index = inspectConversation(conv, { hint: { format: 'anthropic' } });
         expect(index.turns[3].role).toBe('system');
@@ -331,11 +331,11 @@ describe('editConversation across all 5 native formats', () => {
     it('keeps adjacent Anthropic system messages separate when repairing alternation', () => {
         const addition = {
             role: 'system',
-            content: [{ type: 'tool_addition', tool: { type: 'tool_reference', tool_name: 'search_documents' } }],
+            content: [{ type: 'tool_addition', tool: { type: 'tool_reference', name: 'search_documents' } }],
         };
         const removal = {
             role: 'system',
-            content: [{ type: 'tool_removal', tool_name: 'search_documents' }],
+            content: [{ type: 'tool_removal', tool: { type: 'tool_reference', name: 'search_documents' } }],
         };
         const conv = {
             messages: [
@@ -376,7 +376,7 @@ describe('editConversation across all 5 native formats', () => {
         const conv = makeAnthropicConversation(true);
         conv.messages.splice(3, 0, {
             role: 'system',
-            content: [{ type: 'tool_addition', tool: { type: 'tool_reference', tool_name: 'search_documents' } }],
+            content: [{ type: 'tool_addition', tool: { type: 'tool_reference', name: 'search_documents' } }],
         });
         expect(() =>
             editConversation(conv, [{ op: 'drop_turns', from: 3, to: 3 }], {
@@ -393,9 +393,7 @@ describe('editConversation across all 5 native formats', () => {
                 { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
                 {
                     role: 'system',
-                    content: [
-                        { type: 'tool_addition', tool: { type: 'tool_reference', tool_name: 'search_documents' } },
-                    ],
+                    content: [{ type: 'tool_addition', tool: { type: 'tool_reference', name: 'search_documents' } }],
                 },
                 { role: 'assistant', content: [{ type: 'text', text: 'One' }] },
                 { role: 'user', content: [{ type: 'text', text: 'Two' }] },
@@ -426,7 +424,7 @@ describe('editConversation across all 5 native formats', () => {
                     {
                         role: 'system',
                         content: [
-                            { type: 'tool_addition', tool: { type: 'tool_reference', tool_name: 'search_documents' } },
+                            { type: 'tool_addition', tool: { type: 'tool_reference', name: 'search_documents' } },
                         ],
                     },
                     {
@@ -452,7 +450,10 @@ describe('editConversation across all 5 native formats', () => {
                     { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
                     { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'search', input: {} }] },
                     { role: 'user', content: [{ type: 'text', text: 'Continue.' }] },
-                    { role: 'system', content: [{ type: 'tool_removal', tool_name: 'search' }] },
+                    {
+                        role: 'system',
+                        content: [{ type: 'tool_removal', tool: { type: 'tool_reference', name: 'search' } }],
+                    },
                     { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'ok' }] },
                     { role: 'assistant', content: [{ type: 'text', text: 'Done' }] },
                 ],
@@ -467,6 +468,29 @@ describe('editConversation across all 5 native formats', () => {
                 { type: 'tool_result', tool_use_id: 'call_1', content: 'ok' },
                 { type: 'text', text: 'Continue.' },
             ]);
+            expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
+        });
+
+        it('pairs a tool call with its result across a tool change between them', () => {
+            const conv = {
+                messages: [
+                    { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
+                    { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'search', input: {} }] },
+                    { role: 'user', content: [{ type: 'text', text: 'Continue.' }] },
+                    {
+                        role: 'system',
+                        content: [{ type: 'tool_removal', tool: { type: 'tool_reference', name: 'search' } }],
+                    },
+                    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'ok' }] },
+                    { role: 'assistant', content: [{ type: 'text', text: 'Done' }] },
+                ],
+            };
+            const res = editConversation(conv, [{ op: 'drop_turns', from: 2, to: 2 }], {
+                format: 'anthropic',
+                protected_from_turn: 5,
+            });
+            const messages = (res.conversation as { messages: Array<{ role: string }> }).messages;
+            expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'system', 'user', 'assistant']);
             expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
         });
 
