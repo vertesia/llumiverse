@@ -810,5 +810,24 @@ describe('Bedrock cross-Region inference profile prefixes', () => {
 
     it('resolves a geography AWS adds later', () => {
         expect(resolveModelProfile(`zz.${base}`, Providers.bedrock).canonical_id).toBe('claude-sonnet-5-5');
+        expect(resolveModelProfile(`jp.${base}`, Providers.bedrock_mantle).canonical_id).toBe('claude-sonnet-5-5');
+    });
+
+    it('keeps other two-letter prefixes outside Bedrock', () => {
+        // A `qa.` alias must not match the exact entry of `gpt-realtime-translate`, which has no tools.
+        for (const provider of [Providers.openai_compatible, Providers.openrouter, Providers.azure_foundry]) {
+            const profile = resolveModelProfile('qa.gpt-realtime-translate', provider);
+            expect(profile.canonical_id, provider).toBe('qa.gpt-realtime-translate');
+            expect(profile.capabilities.tool_support, provider).not.toBe(false);
+        }
+        expect(resolveModelProfile('jp.gpt-5.5', Providers.openai_compatible).canonical_id).toBe('jp.gpt-5.5');
+    });
+
+    it('still strips the prefixes every provider stripped before', () => {
+        for (const prefix of ['global', 'us', 'eu', 'apac']) {
+            expect(resolveModelProfile(`${prefix}.openai.gpt-5.5`, Providers.openai_compatible).canonical_id).toBe(
+                'gpt-5.5',
+            );
+        }
     });
 });
