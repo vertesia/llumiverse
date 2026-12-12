@@ -263,23 +263,38 @@ const anthropicAdapter: FormatAdapter = {
     },
 
     repairAlternation(items) {
+        // System messages (Claude tool changes) take no part in alternation, and each one belongs after a user turn,
+        // before the assistant turn it applies to, as the Claude driver places them on replay. So same-role turns are
+        // merged as if the system messages were absent, and each system message is put back just before the next
+        // assistant turn: it then still precedes the tool calls it defines, and never splits a call from its result.
+        // Adjacent system messages stay separate: the driver reconciles opposing tool changes only across messages.
         const merged: UnknownRecord[] = [];
-        // The last user/assistant message: system messages (Claude tool changes) take no part in alternation, so two
-        // same-role turns separated only by system messages are merged, and the system messages then follow them,
-        // where the Claude driver places tool changes on replay. Adjacent system messages stay separate: the driver
-        // reconciles opposing tool changes only across separate messages.
+        let pending: UnknownRecord[] = [];
         let prevTurn: UnknownRecord | undefined;
         for (const item of items) {
             const blocks = normalizeAnthropicContent(item.content);
             if (blocks.length === 0) continue;
-            if (item.role !== 'system' && prevTurn && prevTurn.role === item.role) {
-                prevTurn.content = [...normalizeAnthropicContent(prevTurn.content), ...blocks];
+            const next = { ...item, content: typeof item.content === 'string' ? item.content : blocks };
+            if (item.role === 'system') {
+                pending.push(next);
                 continue;
             }
-            const next = { ...item, content: typeof item.content === 'string' ? item.content : blocks };
+            if (prevTurn && prevTurn.role === item.role) {
+                prevTurn.content = [...normalizeAnthropicContent(prevTurn.content), ...blocks];
+                if (item.role === 'assistant' && pending.length > 0) {
+                    merged.splice(merged.lastIndexOf(prevTurn), 0, ...pending);
+                    pending = [];
+                }
+                continue;
+            }
+            if (item.role === 'assistant') {
+                merged.push(...pending);
+                pending = [];
+            }
             merged.push(next);
-            if (item.role !== 'system') prevTurn = next;
+            prevTurn = next;
         }
+        merged.push(...pending);
         return merged;
     },
 

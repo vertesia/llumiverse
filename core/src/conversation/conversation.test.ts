@@ -417,6 +417,34 @@ describe('editConversation across all 5 native formats', () => {
             expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
         });
 
+        it('keeps the tool change before the assistant turn that calls the tool when assistants merge', () => {
+            const conv = {
+                messages: [
+                    { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
+                    { role: 'assistant', content: [{ type: 'text', text: 'One' }] },
+                    { role: 'user', content: [{ type: 'text', text: 'Two' }] },
+                    {
+                        role: 'system',
+                        content: [
+                            { type: 'tool_addition', tool: { type: 'tool_reference', tool_name: 'search_documents' } },
+                        ],
+                    },
+                    {
+                        role: 'assistant',
+                        content: [{ type: 'tool_use', id: 'call_1', name: 'search_documents', input: {} }],
+                    },
+                    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'ok' }] },
+                ],
+            };
+            const res = editConversation(conv, [{ op: 'drop_turns', from: 2, to: 2 }], {
+                format: 'anthropic',
+                protected_from_turn: 5,
+            });
+            const messages = (res.conversation as { messages: Array<{ role: string }> }).messages;
+            expect(messages.map((m) => m.role)).toEqual(['user', 'system', 'assistant', 'user']);
+            expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
+        });
+
         it('summarizes a reply after the system message as an assistant turn', () => {
             const res = editConversation(makeConv(), [{ op: 'summarize_range', from: 2, to: 2, summary: 'S' }], {
                 format: 'anthropic',
