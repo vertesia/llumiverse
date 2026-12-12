@@ -2,6 +2,8 @@ import { getModelCapabilitiesAnthropic } from './capability/anthropic.js';
 import { getAzureFoundryModelLimits, getModelCapabilitiesAzureFoundry } from './capability/azure_foundry.js';
 import {
     BEDROCK_ERGO_EFFORT_LEVELS,
+    BEDROCK_GEO_PREFIX,
+    getBedrockGlmEffortLevels,
     getBedrockModelCapabilities,
     getBedrockModelKnowledge,
     isBedrockErgoModel,
@@ -90,11 +92,19 @@ const GENERIC_CAPABILITIES: ModelCapabilities = {
     output: { text: true },
 };
 
+/** The cross-Region prefixes every provider strips, as before the full Bedrock list. */
+const LEGACY_GEO_PREFIX = /^(?:global|us|eu|apac)\./;
+
+function isBedrockProvider(provider: Providers | undefined): boolean {
+    return provider === Providers.bedrock || provider === Providers.bedrock_mantle;
+}
+
 /**
  * The source model ID that family rules judge: the source half of a `deployment::source` ID, without the path,
  * regional or publisher prefix, and OpenRouter routing variant. For classification only, never for a request.
+ * Bedrock and Bedrock Mantle strip every documented cross-Region prefix; other providers only the legacy ones.
  */
-export function normalizeSourceModelId(model: string): string {
+export function normalizeSourceModelId(model: string, provider?: Providers): string {
     const normalized = model.trim().toLowerCase().replace(/^~/, '');
     // Azure Foundry uses deployment::source-model. Resolve family semantics from the source half, not the
     // customer-chosen deployment name, before applying transport behavior.
@@ -103,7 +113,9 @@ export function normalizeSourceModelId(model: string): string {
     const leaf = slash === -1 ? sourceQualified : sourceQualified.slice(slash + 1);
     return (
         leaf
-            .replace(/^(?:global|us|eu|apac)\./, '')
+            // Bedrock cross-Region inference profile (`global.`, `us.`, `jp.`, `us-gov.`, ...). Every two-letter
+            // prefix is stripped only on Bedrock: elsewhere a `qa.` alias could match another model's exact entry.
+            .replace(isBedrockProvider(provider) ? BEDROCK_GEO_PREFIX : LEGACY_GEO_PREFIX, '')
             .replace(/^(?:openai|anthropic|google|xai)\./, '')
             // OpenRouter routing variants (`:batch`, `:free`, ...) select a serving mode, not a different model.
             .replace(/:(?:batch|free|nitro|floor|extended|exacto|online|thinking)$/, '')
@@ -635,6 +647,8 @@ function getReasoningEffortLevels(model: string, family: string, provider: Provi
         return getGrokReasoningEffortLevels(model);
     }
     if (provider === Providers.bedrock && isBedrockErgoModel(model)) return BEDROCK_ERGO_EFFORT_LEVELS;
+    // Bedrock documents its own GLM levels per generation, which differ from the native Z.AI API.
+    if (provider === Providers.bedrock && family === 'glm') return getBedrockGlmEffortLevels(model);
     if (provider === Providers.openrouter) return getOpenRouterReasoningEffortLevels(model, family);
     return undefined;
 }
@@ -685,7 +699,7 @@ function isOpenAICompatibleTransport(provider: Providers): boolean {
 }
 
 export function resolveModelProfile(model: string, provider: Providers): ModelProfile {
-    const canonical_id = normalizeSourceModelId(model);
+    const canonical_id = normalizeSourceModelId(model, provider);
     const exactOverride = EXACT_MODEL_OVERRIDES[canonical_id];
     // Family identity follows the normalized source model. Transport paths and customer deployment names must not
     // accidentally select a different family rule.

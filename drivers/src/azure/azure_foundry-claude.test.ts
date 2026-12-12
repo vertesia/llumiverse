@@ -155,6 +155,27 @@ describe('Foundry Claude Messages', () => {
         },
     );
 
+    it.each(['claude-fable-5-2-fast', 'claude-mythos-5-2-fast', 'claude-opus-5-5-fast'])(
+        'runs fast mode through the %s deployment without the speed field',
+        async (source) => {
+            // Foundry serves fast mode as a separate `-fast` model and rejects `speed`.
+            // https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/claude-models
+            const { driver, requests } = setup();
+            try {
+                await driver.execute(segments, {
+                    model: `deployment::${source}`,
+                    model_options: { _option_id: 'anthropic-claude' },
+                });
+                expect(requests[0].url).toBe('https://foundry.example.test/anthropic/v1/messages');
+                expect(requests[0].body).toMatchObject({ model: 'deployment' });
+                expect(requests[0].body).not.toHaveProperty('speed');
+                expect(requests[0].headers.get('anthropic-beta') ?? '').not.toContain('fast-mode');
+            } finally {
+                driver.destroy();
+            }
+        },
+    );
+
     it.each([undefined, 'claude-opus-5-5'])('resolves opaque names with source hint %s', async (source) => {
         const { driver, metadata, requests } = setup(source);
         try {

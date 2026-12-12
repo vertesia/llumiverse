@@ -35,17 +35,22 @@ function isFamilyVersionGte(model: string, family: string, targetMajor: number, 
 }
 
 /**
- * Geographic prefix carried by cross-region inference IDs (`us.`, `eu.`, `apac.`, `us-gov.`, `global.`).
+ * Prefix carried by cross-Region inference profile IDs: `global.` and the geographic `us.`, `us-gov.`, `ca.`,
+ * `eu.`, `apac.`, `jp.`, `au.` and `in.`. Any two-letter code is accepted so that a geography AWS adds later
+ * resolves to its model on the first day.
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/geographic-cross-region-inference.html
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/models-region-compatibility.html
+ *
  * No publisher segment collides with these, so the prefix can be stripped wherever it appears — not
  * only inside an inference-profile ARN, since callers also pass the bare `us.<publisher>.<model>` ID.
  */
-const GEO_PREFIX = /^(?:[a-z]{2}(?:-gov)?|apac|global)\./;
+export const BEDROCK_GEO_PREFIX = /^(?:[a-z]{2}(?:-gov)?|apac|global)\./;
 
 export function normalizeBedrockModelId(model: string): string {
     const normalized = model.toLowerCase();
     const slash = normalized.lastIndexOf('/');
     const modelId = slash === -1 ? normalized : normalized.slice(slash + 1);
-    return modelId.replace(GEO_PREFIX, '');
+    return modelId.replace(BEDROCK_GEO_PREFIX, '');
 }
 
 /** Amazon Ergo, which Bedrock serves through its cross-Region inference profiles. */
@@ -58,6 +63,20 @@ export function isBedrockErgoModel(model: string): boolean {
  * https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html
  */
 export const BEDROCK_ERGO_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+/**
+ * Reasoning effort levels that Bedrock documents for Z.AI GLM, which always reasons and defaults to `max`. GLM 5.3 is
+ * the first generation with an effort control; earlier model cards document none. GLM 5.4 narrows the levels to low,
+ * high and max, and later versions inherit them.
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-zai-glm-5-3.html
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-zai-glm-5-4.html
+ */
+export function getBedrockGlmEffortLevels(model: string): readonly string[] | undefined {
+    const modelId = normalizeBedrockModelId(model);
+    if (isFamilyVersionGte(modelId, 'zai.glm-', 5, 4)) return ['low', 'high', 'max'];
+    if (isFamilyVersionGte(modelId, 'zai.glm-', 5, 3)) return ['low', 'medium', 'high', 'xhigh', 'max'];
+    return undefined;
+}
 
 type BedrockServiceTier = 'default' | 'flex' | 'priority' | 'reserved';
 

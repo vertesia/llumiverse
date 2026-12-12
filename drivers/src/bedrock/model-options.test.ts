@@ -1,4 +1,5 @@
-import type { ModelOptions } from '@llumiverse/common';
+import type { ConverseRequest } from '@aws-sdk/client-bedrock-runtime';
+import { type ModelOptions, PromptRole, type PromptSegment } from '@llumiverse/common';
 import { describe, expect, it, vi } from 'vitest';
 import { BedrockDriver } from './index.js';
 
@@ -107,6 +108,120 @@ describe('Bedrock Converse Grok options', () => {
         );
         expect(request.additionalModelRequestFields).toBeUndefined();
     });
+});
+
+describe('Bedrock Converse Z.AI GLM options', () => {
+    const segments: PromptSegment[] = [{ role: PromptRole.user, content: 'hello' }];
+    const prepare = (model: string, model_options: ModelOptions) =>
+        new BedrockDriver({ region: 'us-east-1' }).preparePayload(
+            { modelId: model, messages: [{ role: 'user', content: [{ text: 'hello' }] }] },
+            { model, model_options },
+        );
+
+    it.each([
+        ['us.zai.glm-5.4', 'low'],
+        ['global.zai.glm-5.4', 'max'],
+        ['global.zai.glm-5.3', 'xhigh'],
+        ['us.zai.glm-5.5', 'high'],
+    ] as const)('sends supplied effort for %s as reasoning_effort %s', (model, effort) => {
+        const request = prepare(model, { _option_id: 'bedrock-converse', effort, max_tokens: 100 });
+        expect(request.additionalModelRequestFields).toEqual({ reasoning_effort: effort });
+        expect(request.inferenceConfig).toMatchObject({ maxTokens: 100 });
+    });
+
+    it('accepts the legacy reasoning_effort alias for GLM', () => {
+        const request = prepare('us.zai.glm-5.4', { _option_id: 'bedrock-converse', reasoning_effort: 'low' });
+        expect(request.additionalModelRequestFields).toEqual({ reasoning_effort: 'low' });
+    });
+
+    it('passes a supplied effort through for Bedrock to validate, even outside the documented levels', () => {
+        const request = prepare('global.zai.glm-5.4', { _option_id: 'bedrock-converse', effort: 'medium' });
+        expect(request.additionalModelRequestFields).toEqual({ reasoning_effort: 'medium' });
+    });
+
+    function profileDriver(getInferenceProfile: () => Promise<{ models: { modelArn: string }[] }>) {
+        const converse = vi.fn(async (_request: ConverseRequest) => ({
+            $metadata: {},
+            output: { message: { role: 'assistant' as const, content: [{ text: 'ok' }] } },
+            stopReason: 'end_turn' as const,
+            usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+            metrics: { latencyMs: 1 },
+        }));
+        const warn = vi.fn();
+        const driver = new BedrockDriver({
+            region: 'us-east-1',
+            logger: { debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() },
+        });
+        Object.defineProperty(driver, 'getExecutor', { value: () => ({ converse, destroy: vi.fn() }) });
+        Object.defineProperty(driver, 'getService', { value: () => ({ getInferenceProfile }) });
+        return { driver, converse, warn };
+    }
+
+    it('identifies GLM behind an application inference profile and keeps the profile ARN as the model', async () => {
+        const arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/team-coder';
+        const getInferenceProfile = vi.fn(async () => ({
+            models: [{ modelArn: 'arn:aws:bedrock:us-east-1::foundation-model/zai.glm-5.4' }],
+        }));
+        const { driver, converse } = profileDriver(getInferenceProfile);
+        const options = {
+            model: arn,
+            model_options: { _option_id: 'bedrock-converse' as const, effort: 'low' as const },
+        };
+
+        await driver.requestTextCompletion(await driver.createPrompt(segments, options), options);
+
+        expect(converse).toHaveBeenCalledOnce();
+        expect(converse.mock.calls[0][0]).toMatchObject({
+            modelId: arn,
+            additionalModelRequestFields: { reasoning_effort: 'low' },
+        });
+        // Resolved once for the prompt, then read from the cache for the request.
+        expect(getInferenceProfile).toHaveBeenCalledOnce();
+    });
+
+    it('reads no profile on the Converse request when no effort is supplied', async () => {
+        const arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/no-effort';
+        const getInferenceProfile = vi.fn(async () => ({
+            models: [{ modelArn: 'arn:aws:bedrock:us-east-1::foundation-model/zai.glm-5.4' }],
+        }));
+        const { driver, converse } = profileDriver(getInferenceProfile);
+        const options = { model: arn, model_options: { _option_id: 'bedrock-converse' as const, max_tokens: 100 } };
+        // A prompt built without createPrompt, so the profile has not been resolved and cached by formatPrompt.
+        const prompt: ConverseRequest = { modelId: arn, messages: [{ role: 'user', content: [{ text: 'hello' }] }] };
+
+        await driver.requestTextCompletion(prompt, options);
+
+        expect(getInferenceProfile).not.toHaveBeenCalled();
+        expect(converse.mock.calls[0][0]).not.toHaveProperty('additionalModelRequestFields');
+    });
+
+    it('logs the effort it cannot send when the profile cannot be read', async () => {
+        const arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/unreadable';
+        const getInferenceProfile = vi.fn(async (): Promise<{ models: { modelArn: string }[] }> => {
+            throw new Error('AccessDeniedException');
+        });
+        const { driver, converse, warn } = profileDriver(getInferenceProfile);
+        const options = {
+            model: arn,
+            model_options: { _option_id: 'bedrock-converse' as const, effort: 'high' as const },
+        };
+
+        await driver.requestTextCompletion(await driver.createPrompt(segments, options), options);
+
+        expect(converse.mock.calls[0][0]).not.toHaveProperty('additionalModelRequestFields');
+        expect(warn).toHaveBeenCalledWith(
+            { model: arn, option_names: ['effort'], reason: 'bedrock_base_model_unresolved' },
+            expect.any(String),
+        );
+    });
+
+    it.each(['us.zai.glm-5.4', 'global.zai.glm-5.3', 'zai.glm-5'])(
+        'omits reasoning_effort when no effort is supplied for %s',
+        (model) => {
+            const request = prepare(model, { _option_id: 'bedrock-converse', max_tokens: 100 });
+            expect(request.additionalModelRequestFields).toBeUndefined();
+        },
+    );
 });
 
 describe('Bedrock Converse Amazon Ergo options', () => {

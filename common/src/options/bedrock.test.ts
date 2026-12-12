@@ -676,3 +676,66 @@ describe('Bedrock Nova reasoning metadata', () => {
         },
     );
 });
+
+describe('Bedrock Z.AI GLM reasoning effort', () => {
+    const effortValues = (model: string) => {
+        const effort = getOptions(model, Providers.bedrock).options.find((item) => item.name === 'effort');
+        if (effort === undefined) return undefined;
+        if (effort.type !== OptionType.enum) throw new Error('Effort is not an enum');
+        expect(effort).not.toHaveProperty('default');
+        return Object.values(effort.enum);
+    };
+
+    it.each(['zai.glm-4.7', 'zai.glm-4.7-flash', 'zai.glm-5', 'zai.glm-5.2'])(
+        'offers no effort on %s, whose model card documents none',
+        (model) => {
+            expect(effortValues(model)).toBeUndefined();
+        },
+    );
+
+    it.each(['us.zai.glm-5.3', 'global.zai.glm-5.3', 'zai.glm-5.3'])('offers the GLM 5.3 levels on %s', (model) => {
+        expect(effortValues(model)).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    });
+
+    it.each(['us.zai.glm-5.4', 'global.zai.glm-5.4', 'zai.glm-5.5', 'global.zai.glm-6'])(
+        'offers the GLM 5.4 levels on %s and later versions',
+        (model) => {
+            expect(effortValues(model)).toEqual(['low', 'high', 'max']);
+        },
+    );
+
+    it('reads the GLM levels from the backing model of an application inference profile', () => {
+        const id = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/team-coder';
+        const base_model_id = 'arn:aws:bedrock:us-east-1::foundation-model/zai.glm-5.4';
+        const effort = getOptions({ id, base_model_id }, Providers.bedrock).options.find(
+            (item) => item.name === 'effort',
+        );
+        if (effort?.type !== OptionType.enum) throw new Error('Missing effort option');
+        expect(Object.values(effort.enum)).toEqual(['low', 'high', 'max']);
+        expect(effortValues(id)).toBeUndefined();
+    });
+
+    it.each([
+        ['us.zai.glm-5.3', ['low', 'medium', 'high', 'xhigh', 'max']],
+        ['global.zai.glm-5.4', ['low', 'high', 'max']],
+        ['global.zai.glm-5.5', ['low', 'high', 'max']],
+        ['zai.glm-5', undefined],
+        ['zai.glm-4.7', undefined],
+    ] as const)('reports the same levels in the model profile for %s', (model, levels) => {
+        expect(resolveModelProfile(model, Providers.bedrock).reasoning_effort_levels).toEqual(levels);
+        expect(effortValues(model)).toEqual(levels);
+    });
+
+    it('keeps the base Converse options alongside effort', () => {
+        const options = getOptions('global.zai.glm-5.4', Providers.bedrock);
+        expect(options._option_id).toBe('bedrock-converse');
+        expect(options.options.map((item) => item.name)).toEqual([
+            'max_tokens',
+            'service_tier',
+            'temperature',
+            'top_p',
+            'stop_sequence',
+            'effort',
+        ]);
+    });
+});
