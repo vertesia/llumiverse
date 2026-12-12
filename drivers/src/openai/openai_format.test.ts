@@ -393,7 +393,7 @@ describe('formatOpenAILikeMultimodalPrompt - audio input', () => {
         expect(audio.getStream).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
             {
-                file_name: 'call.wav',
+                file_index: 0,
                 mime_type: 'audio/wav',
                 model,
                 provider,

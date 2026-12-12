@@ -271,16 +271,16 @@ export async function formatOpenAILikeMultimodalPrompt(
 
         //generate the parts based on PromptSegment
         if (files) {
-            for (const file of files) {
+            for (const [fileIndex, file] of files.entries()) {
                 const sendsAudio = audioInput && msg.role === PromptRole.user;
                 const part = await fileToInputContent(file, sendsAudio ? audioProvider : undefined, opts.signal);
                 if (part) fileParts.push(part);
                 else if (normalizeAttachmentMimeType(file.mime_type).startsWith('audio/')) {
                     // Exception to "preserve supplied input": an audio part the request cannot carry is skipped, as
-                    // before audio input existed. Log it, with the file name and type only.
+                    // before audio input existed. Log it by position and type: file names can be sensitive.
                     opts.logger?.warn(
                         {
-                            file_name: file.name,
+                            file_index: fileIndex,
                             mime_type: normalizeAttachmentMimeType(file.mime_type),
                             model: audioModel,
                             provider: audioProvider,
