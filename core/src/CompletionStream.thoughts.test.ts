@@ -271,3 +271,32 @@ describe('non-audio completion isolation', () => {
         },
     );
 });
+
+describe('DefaultCompletionStream audio history', () => {
+    it('strips audio from the prompt of a partial completion when the provider stream fails', async () => {
+        class FailingAudioDriver extends ThoughtsStreamDriver {
+            override async requestTextCompletionStream(): Promise<DriverCompletionStream> {
+                return super.requestTextCompletionStream('failed');
+            }
+        }
+        const prompt = [
+            {
+                type: 'message',
+                role: 'user',
+                content: [{ type: 'input_audio', audio_url: 'data:audio/wav;base64,secret-audio' }],
+            },
+        ];
+        const stream = new DefaultCompletionStream(new FailingAudioDriver({}), prompt as unknown as string, {
+            model: 'test',
+        });
+
+        await expect(async () => {
+            for await (const _chunk of stream) {
+                // drain
+            }
+        }).rejects.toThrow('provider failed after usage');
+        expect(stream.completion?.token_usage?.prompt).toBe(10);
+        expect(JSON.stringify(stream.completion?.prompt)).not.toContain('secret-audio');
+        expect(JSON.stringify(stream.completion?.prompt)).toContain('[Audio file omitted from history]');
+    });
+});

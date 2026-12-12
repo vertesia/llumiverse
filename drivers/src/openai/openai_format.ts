@@ -4,12 +4,12 @@
 import {
     type DataSource,
     formatOmittedAttachmentNote,
+    isResponsesAudioInputModel,
     isToolResultAttachmentSupported,
     normalizeAttachmentMimeType,
     type PromptOptions,
     PromptRole,
     type PromptSegment,
-    supportsResponsesAudioInput,
 } from '@llumiverse/common';
 import { readStreamAsBase64, readStreamAsString } from '@llumiverse/core';
 import type OpenAI from 'openai';
@@ -58,6 +58,9 @@ const RESPONSES_AUDIO_MIME_TYPES: Record<string, string> = {
     'audio/ogg': 'audio/ogg',
 };
 
+/** Providers whose Responses endpoint may be OpenAI's own, which takes audio for the models of the audio family. */
+const RESPONSES_AUDIO_PROVIDERS: readonly string[] = ['openai', 'openai_compatible'];
+
 /** The Responses API limit of an inline audio data URL, prefix and base64 payload included. */
 const RESPONSES_AUDIO_DATA_URL_MAX_LENGTH = 50 * 1024 * 1024;
 
@@ -66,14 +69,18 @@ const RESPONSES_AUDIO_DATA_URL_MAX_LENGTH = 50 * 1024 * 1024;
  * container. Raw PCM needs a sample rate a data source does not carry, so it fails here rather than at the provider.
  * Other audio types keep their own MIME type, for the API to accept or reject.
  */
-async function responsesInputAudioPart(file: DataSource, mimeType: string): Promise<ResponseInputAudioURL> {
+async function responsesInputAudioPart(
+    file: DataSource,
+    mimeType: string,
+    signal?: AbortSignal,
+): Promise<ResponseInputAudioURL> {
     if (mimeType === 'audio/pcm' || mimeType === 'audio/l16') {
         throw new Error('Responses audio input needs a WAV, MP3, M4A, WebM or Ogg file: raw PCM needs a sample rate');
     }
     const prefix = `data:${RESPONSES_AUDIO_MIME_TYPES[mimeType] ?? mimeType};base64,`;
     // Read no more than fits the data URL limit, so an oversized file fails before it is held in memory.
     const maximumBytes = Math.floor((RESPONSES_AUDIO_DATA_URL_MAX_LENGTH - prefix.length) / 4) * 3;
-    const data = await readStreamAsBase64(boundedAudioStream(await file.getStream(), maximumBytes));
+    const data = await readStreamAsBase64(boundedAudioStream(await file.getStream(), maximumBytes, signal));
     return { type: 'input_audio', audio_url: `${prefix}${data}` };
 }
 
@@ -83,11 +90,15 @@ async function responsesInputAudioPart(file: DataSource, mimeType: string): Prom
  * mislabelled as an image, which the API rejects outright. A missing mime type keeps the
  * historical image assumption.
  */
-async function fileToInputContent(file: DataSource, audioInput = false): Promise<ResponseUserContent | undefined> {
+async function fileToInputContent(
+    file: DataSource,
+    audioInput = false,
+    signal?: AbortSignal,
+): Promise<ResponseUserContent | undefined> {
     // The same normalised type the tool-result filter judged, so a kept `IMAGE/PNG` is not dropped here.
     const mimeType = normalizeAttachmentMimeType(file.mime_type);
     if (audioInput && mimeType.startsWith('audio/')) {
-        return responsesInputAudioPart(file, mimeType);
+        return responsesInputAudioPart(file, mimeType, signal);
     }
     if (!mimeType || mimeType.startsWith('image/')) {
         return {
@@ -192,8 +203,12 @@ export async function formatOpenAILikeMultimodalPrompt(
     const safety: ResponseInputItem[] = [];
     const others: ResponseInputItem[] = [];
     const masks: OpenAI.Responses.ResponseInputImage[] = [];
-    // Audio goes only in user messages, and only to a model known to take it. Elsewhere it is skipped, as before.
-    const audioInput = supportsResponsesAudioInput(opts.attachmentModel ?? opts.model, opts.provider ?? '');
+    const audioModel = opts.attachmentModel ?? opts.model;
+    const audioProvider = opts.provider ?? '';
+    // Audio goes only in user messages, to a model of the audio family, on a provider that may be OpenAI's endpoint.
+    // An OpenAI-compatible endpoint is sent the audio as supplied and validates it; Azure OpenAI and Foundry have not
+    // documented audio input, so they keep today's behaviour of skipping it.
+    const audioInput = RESPONSES_AUDIO_PROVIDERS.includes(audioProvider) && isResponsesAudioInputModel(audioModel);
 
     for (const msg of segments) {
         const fileParts: ResponseUserContent[] = [];
@@ -216,8 +231,26 @@ export async function formatOpenAILikeMultimodalPrompt(
         //generate the parts based on PromptSegment
         if (files) {
             for (const file of files) {
-                const part = await fileToInputContent(file, audioInput && msg.role === PromptRole.user);
+                const sendsAudio = audioInput && msg.role === PromptRole.user;
+                const part = await fileToInputContent(file, sendsAudio, opts.signal);
                 if (part) fileParts.push(part);
+                else if (normalizeAttachmentMimeType(file.mime_type).startsWith('audio/')) {
+                    // Exception to "preserve supplied input": an audio part the request cannot carry is skipped, as
+                    // before audio input existed. Log it, with the file name and type only.
+                    opts.logger?.warn(
+                        {
+                            file_name: file.name,
+                            mime_type: normalizeAttachmentMimeType(file.mime_type),
+                            model: audioModel,
+                            provider: audioProvider,
+                            role: msg.role,
+                            reason: audioInput
+                                ? 'audio input is accepted only in user messages'
+                                : 'audio input is not known for this model and provider on the Responses API',
+                        },
+                        'Audio attachment not sent to the Responses API',
+                    );
+                }
             }
         }
 
@@ -413,6 +446,8 @@ export interface OpenAIPromptFormatterOptions {
     toolResultApi?: 'openai_responses' | 'openai_chat';
     /** The model the attachment rules judge when it differs from `model`, such as the source model of a deployment. */
     attachmentModel?: string;
+    /** Cancels reading attachments, such as audio files, when the caller aborts. */
+    signal?: AbortSignal;
     imageGeneration?: boolean;
     multimodal?: boolean;
     useToolForFormatting?: boolean;

@@ -887,7 +887,11 @@ export abstract class OpenAIResponsesDriverBase extends OpenAICompatibleDriverBa
         );
     }
 
-    protected async formatPrompt(segments: PromptSegment[], options: PromptOptions): Promise<ResponseInputItem[]> {
+    protected async formatPrompt(
+        segments: PromptSegment[],
+        options: PromptOptions,
+        signal?: AbortSignal,
+    ): Promise<ResponseInputItem[]> {
         if (this.isImageModel(options.model)) {
             return formatOpenAILikeMultimodalPrompt(segments, {
                 ...options,
@@ -895,7 +899,7 @@ export abstract class OpenAIResponsesDriverBase extends OpenAICompatibleDriverBa
                 result_schema: undefined,
             });
         }
-        return formatOpenAIResponsesPrompt(this, segments, options);
+        return formatOpenAIResponsesPrompt(this, segments, options, signal);
     }
 
     /** @internal Resolve the model identifier sent to the Responses transport. */
@@ -1396,6 +1400,7 @@ export function formatOpenAIResponsesPrompt(
         Partial<Pick<OpenAIResponsesContext, 'logger'>>,
     segments: PromptSegment[],
     options: PromptOptions,
+    signal?: AbortSignal,
 ): Promise<ResponseInputItem[]> {
     const schemaSuffix = options.prompt_cache_schema_suffix === true && !!options.result_schema;
     const nativeSchemaOnly =
@@ -1408,6 +1413,7 @@ export function formatOpenAIResponsesPrompt(
         provider: context.provider,
         result_schema: resultSchema,
         resultSchemaPosition: schemaSuffix ? 'suffix' : undefined,
+        signal,
     });
 }
 

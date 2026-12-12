@@ -16,18 +16,24 @@ export function canSendInputModality(provider: Providers | string, modality: str
 }
 
 /**
- * Whether a model takes `input_audio` parts in user messages on a provider's Responses API.
+ * Whether a model belongs to the family that takes `input_audio` parts in user messages on the Responses API.
  *
  * OpenAI added audio input to the Responses API with GPT-6.3 Astra on 2026-12-11, and documents it for that model
  * only: https://developers.openai.com/api/docs/changelog and
  * https://developers.openai.com/api/docs/guides/audio-understanding. Later Astra generations inherit it. Earlier GPT-6
- * models and the other GPT-6 tiers are not documented to take audio. Only OpenAI's own API is covered: Azure OpenAI
- * and the other hosts of the model have not documented it.
+ * models and the other GPT-6 tiers are not documented to take audio.
  */
-export function supportsResponsesAudioInput(model: string, provider: Providers | string): boolean {
-    if (provider !== 'openai') return false;
+export function isResponsesAudioInputModel(model: string): boolean {
     const name = model.split('/').pop() ?? model;
     return isOpenAIGptVersionGTE(name, 6, 3) && isOpenAIGptAstraModel(name);
+}
+
+/**
+ * Whether a provider is known to take audio input for a model, for discovery. Only OpenAI's own API is covered:
+ * Azure OpenAI and the other hosts of the model have not documented it.
+ */
+export function supportsResponsesAudioInput(model: string, provider: Providers | string): boolean {
+    return provider === 'openai' && isResponsesAudioInputModel(model);
 }
 
 export function getModelCapabilities(model: string, provider: Providers): ModelCapabilities {
