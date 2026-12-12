@@ -922,6 +922,27 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
     }
 
     /**
+     * The model that identifies the family on the Converse route. Only GLM effort reads the backing model there, so the
+     * lookup runs only when an effort is supplied. When the backing model of an opaque ARN cannot be resolved, the
+     * effort cannot be attributed to GLM and is not sent; that is logged without the option values.
+     */
+    private async converseBaseModel(options: ExecutionOptions, signal?: AbortSignal): Promise<string> {
+        const modelOptions = options.model_options as BedrockConverseOptions | undefined;
+        if (modelOptions?.effort === undefined && modelOptions?.reasoning_effort === undefined) return options.model;
+        const baseModel = await this.resolveBaseModel(options.model, signal);
+        if (baseModel === options.model && namedBedrockModel(options.model) === undefined) {
+            logModelOptionException(
+                this.logger,
+                options.model,
+                modelOptions,
+                ['effort', 'reasoning_effort'],
+                'bedrock_base_model_unresolved',
+            );
+        }
+        return baseModel;
+    }
+
+    /**
      * Execution options for the Claude Messages route: the resolved base model for Claude's model checks (the request
      * still names the caller's identifier), with the Bedrock output-limit clamp applied.
      */
@@ -1590,7 +1611,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         const incomingConversation = this.converseConversation(options, 'execute');
         const conversation = updateConversation(incomingConversation, conversePrompt);
 
-        const payload = this.preparePayload(conversation, options, await this.resolveBaseModel(options.model, signal));
+        const payload = this.preparePayload(conversation, options, await this.converseBaseModel(options, signal));
         const executorScope = this.getScopedExecutor(options);
 
         let res: ConverseResponse;
@@ -1762,7 +1783,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         const incomingConversation = this.converseConversation(options, 'stream');
         const conversation = updateConversation(incomingConversation, conversePrompt);
 
-        const payload = this.preparePayload(conversation, options, await this.resolveBaseModel(options.model, signal));
+        const payload = this.preparePayload(conversation, options, await this.converseBaseModel(options, signal));
         const executorScope = this.getScopedExecutor(options);
         const response = signal
             ? executorScope.executor.converseStream({ ...payload }, { abortSignal: signal })
