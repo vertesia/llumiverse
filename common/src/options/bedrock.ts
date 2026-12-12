@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import {
     BEDROCK_ERGO_EFFORT_LEVELS,
+    getBedrockGlmEffortLevels,
     getBedrockModelKnowledge,
     getBedrockServiceTiers,
     isBedrockErgoModel,
@@ -385,6 +386,27 @@ export function getBedrockOptions(model: string, option?: ModelOptions, baseMode
                         name: 'effort',
                         type: OptionType.enum,
                         enum: Object.fromEntries(grokEffortLevels.map((value) => [value, value])),
+                        description:
+                            'The reasoning effort of the model, which affects the quality and speed of the response',
+                    },
+                ],
+            };
+        }
+
+        // An application inference profile is an opaque ARN; its backing model, when known, identifies GLM.
+        const glmEffortLevels =
+            getBedrockGlmEffortLevels(model) ?? (baseModelId ? getBedrockGlmEffortLevels(baseModelId) : undefined);
+        if (glmEffortLevels) {
+            // GLM takes effort through Converse `additionalModelRequestFields.reasoning_effort`. No default is
+            // advertised, so an omitted effort keeps the provider default (`max`).
+            return {
+                _option_id: 'bedrock-converse',
+                options: [
+                    ...baseConverseOptions,
+                    {
+                        name: 'effort',
+                        type: OptionType.enum,
+                        enum: Object.fromEntries(glmEffortLevels.map((value) => [value, value])),
                         description:
                             'The reasoning effort of the model, which affects the quality and speed of the response',
                     },

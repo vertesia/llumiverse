@@ -2,6 +2,7 @@ import { getModelCapabilitiesAnthropic } from './capability/anthropic.js';
 import { getAzureFoundryModelLimits, getModelCapabilitiesAzureFoundry } from './capability/azure_foundry.js';
 import {
     BEDROCK_ERGO_EFFORT_LEVELS,
+    getBedrockGlmEffortLevels,
     getBedrockModelCapabilities,
     getBedrockModelKnowledge,
     isBedrockErgoModel,
@@ -631,6 +632,8 @@ function getReasoningEffortLevels(model: string, family: string, provider: Provi
         return getGrokReasoningEffortLevels(model);
     }
     if (provider === Providers.bedrock && isBedrockErgoModel(model)) return BEDROCK_ERGO_EFFORT_LEVELS;
+    // Bedrock documents its own GLM levels per generation, which differ from the native Z.AI API.
+    if (provider === Providers.bedrock && family === 'glm') return getBedrockGlmEffortLevels(model);
     if (provider === Providers.openrouter) return getOpenRouterReasoningEffortLevels(model, family);
     return undefined;
 }
