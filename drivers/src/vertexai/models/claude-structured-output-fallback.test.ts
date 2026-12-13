@@ -160,6 +160,8 @@ describe('Vertex AI Claude structured outputs denied by an organization policy',
 
         expect(await collect(stream)).toBe('{"name":"Ada"}');
         expect(await stream.finalizeConversation?.()).toBeDefined();
+        // The fallback stream ran and sent its message_delta, so its finish signal is the one reported.
+        expect(stream.finishSignalReceived?.()).toBe(true);
         expect(payloads).toHaveLength(2);
         expect(payloads[0].output_config).toBeDefined();
         expect(payloads[1].output_config).toBeUndefined();

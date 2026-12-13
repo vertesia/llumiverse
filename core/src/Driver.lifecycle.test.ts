@@ -385,6 +385,38 @@ describe('AbstractDriver lifecycle', () => {
         await expect(read).resolves.toEqual({ done: true, value: undefined });
     });
 
+    it('does not report a cancelled stream as missing its finish signal', async () => {
+        const driver = new LifecycleTestDriver(vi.fn());
+        const warn = vi.spyOn(driver.logger, 'warn').mockImplementation(() => undefined);
+        let providerReadStarted!: () => void;
+        const providerReading = new Promise<void>((resolve) => {
+            providerReadStarted = resolve;
+        });
+        driver.completionStream = {
+            [Symbol.asyncIterator]() {
+                return {
+                    next: async () => {
+                        providerReadStarted();
+                        await new Promise<void>((resolve) => {
+                            driver.completionStreamSignal?.addEventListener('abort', () => resolve(), { once: true });
+                        });
+                        return { done: true, value: undefined };
+                    },
+                };
+            },
+            finishSignalReceived: () => false,
+        };
+
+        const stream = await driver.stream(segments, options);
+        const read = stream[Symbol.asyncIterator]().next();
+        // Cancel while the provider read is pending, so the provider stream ends cleanly after the abort.
+        await providerReading;
+        await stream.cancel();
+        await read;
+
+        expect(warn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining('finish signal'));
+    });
+
     it('cancels a pending fallback provider request', async () => {
         const driver = new LifecycleTestDriver(vi.fn());
         driver.streaming = false;

@@ -374,6 +374,37 @@ export function accumulateToolUseChunk(
     }
 }
 
+/**
+ * The stream ended without an error, but its protocol promises a terminal stop event that never arrived, so the output
+ * may be cut short. Warn-only for now: production telemetry from 2026-11-27 to 2026-12-12 shows no successful stream
+ * without a finish reason, so this log measures whether gateways or providers ever truncate silently before a
+ * retryable error is justified.
+ */
+function warnMissingFinishSignal(
+    driver: Pick<AbstractDriver<DriverOptions, unknown>, 'logger' | 'provider'>,
+    model: string,
+    details: {
+        finish_reason: string | undefined;
+        chunks: number;
+        result_tokens: number | undefined;
+        output_chars: number;
+        tool_calls: number;
+    },
+): void {
+    driver.logger.warn(
+        { provider: driver.provider, model, ...details },
+        `[${driver.provider}] Completion stream ended without a finish signal; the output may be truncated`,
+    );
+}
+
+function completionOutputChars(results: readonly CompletionResult[]): number {
+    let chars = 0;
+    for (const result of results) {
+        if (result.type === 'text' || result.type === 'thoughts') chars += String(result.value).length;
+    }
+    return chars;
+}
+
 function isEmptyObject(value: unknown): boolean {
     return Boolean(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0);
 }
@@ -635,6 +666,17 @@ export class DefaultCompletionStream<PromptT = unknown> extends ManagedCompletio
         }
 
         const tokens = accumulatedUsage();
+
+        // A caller's cancellation can end a provider iterator without an error; that is not a truncation.
+        if (!this.abortSignal.aborted && stream?.finishSignalReceived && !stream.finishSignalReceived()) {
+            warnMissingFinishSignal(this.driver, this.options.model, {
+                finish_reason,
+                chunks: this.chunks,
+                result_tokens: resultTokens,
+                output_chars: completionOutputChars(accumulatedResults),
+                tool_calls: accumulatedToolUse.size,
+            });
+        }
 
         const toolUseArray = finalizeStreamingToolUse(
             accumulatedToolUse.size > 0 ? Array.from(accumulatedToolUse.values()) : undefined,

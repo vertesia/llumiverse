@@ -498,6 +498,13 @@ export interface CompletionChunkObject {
 export interface DriverCompletionStream extends AsyncIterable<CompletionChunkObject> {
     finalizeConversation?: () => unknown | Promise<unknown>;
     finalizePromptCacheDiagnostic?: () => PromptCacheDiagnostic | undefined;
+    /**
+     * Set only by protocols whose stream always ends with a terminal event that carries the stop reason (Claude
+     * `message_delta.stop_reason`, Gemini `finishReason`, Bedrock Converse `messageStop`). Returns whether that event
+     * arrived. A stream that ends cleanly without it was cut short, for example by a gateway that closed the
+     * connection, even though its partial output looks like a normal answer.
+     */
+    finishSignalReceived?: () => boolean;
 }
 
 /**
