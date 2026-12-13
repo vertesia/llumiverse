@@ -1870,6 +1870,7 @@ export async function streamClaudeCompletion(
     let responseId: string | undefined;
     let transformations: InputTransformations;
     let startUsage: AnthropicUsageLike | undefined;
+    let stopReasonReceived = false;
     const compactionDeltas = new ClaudeCompactionDeltas();
 
     const stream = asyncMap(eventsThenOutcome(opened), async (streamEvent: RawMessageStreamEvent) => {
@@ -1885,6 +1886,7 @@ export async function streamClaudeCompletion(
                     service_tier: claudeServiceTier(streamEvent.message.usage as AnthropicUsageLike),
                 } satisfies CompletionChunkObject;
             case 'message_delta':
+                if (streamEvent.delta.stop_reason) stopReasonReceived = true;
                 logClaudeTruncation(logger, streamEvent.delta.stop_reason, { provider, model: options.model });
                 logClaudeRefusal(logger, streamEvent.delta.stop_reason, {
                     provider,
@@ -1979,6 +1981,8 @@ export async function streamClaudeCompletion(
             const finalMessage = compactionDeltas.apply(await response_stream.finalMessage());
             return finalizeClaudeConversation(conversation, finalMessage, options, thread);
         },
+        // The Messages protocol reports the stop reason on the final `message_delta`, before `message_stop`.
+        finishSignalReceived: () => stopReasonReceived,
     };
 }
 

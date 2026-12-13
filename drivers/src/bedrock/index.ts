@@ -1802,7 +1802,10 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                 const markerFilter = leaksDeepSeekToolCallMarker(options.model)
                     ? new DeepSeekToolCallMarkerFilter()
                     : undefined;
+                // A complete Converse stream always sends `messageStop`, which carries the stop reason.
+                let messageStopReceived = false;
                 const transformedStream = transformAsyncIterator(stream, (streamSegment: ConverseStreamOutput) => {
+                    if (streamSegment.messageStop) messageStopReceived = true;
                     collectBedrockNativeStreamBlock(nativeBlocks, streamSegment);
                     return this.getExtractedStream(
                         streamSegment,
@@ -1815,6 +1818,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                 });
                 const scoped = withBedrockRuntimeScope(transformedStream, executorScope);
                 return Object.assign(scoped, {
+                    finishSignalReceived: () => messageStopReceived,
                     finalizeConversation: () =>
                         finalizeBedrockConversation(
                             conversation,

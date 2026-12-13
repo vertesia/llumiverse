@@ -1725,9 +1725,21 @@ export class GeminiModelDefinition implements ModelDefinition<GenerateContentPro
             model: options.model,
             streaming: true,
         };
+        // The last chunk of a complete stream carries the candidate's finishReason. A blocked prompt instead gets one
+        // chunk with promptFeedback and no candidates, and its blockReason is optional.
+        let finishSignalReceived = false;
         const stream = asyncMap(response, async (item) => {
             const token_usage: ExecutionTokenUsage = this.usageMetadataToTokenUsage(driver, item.usageMetadata);
             logGeminiResponseRefusals(refusalLogContext, item);
+            if (
+                (item.promptFeedback && !item.candidates?.length) ||
+                item.candidates?.some(
+                    (candidate) =>
+                        candidate.finishReason && candidate.finishReason !== FinishReason.FINISH_REASON_UNSPECIFIED,
+                )
+            ) {
+                finishSignalReceived = true;
+            }
             if (item.candidates && item.candidates.length > 0) {
                 for (const candidate of item.candidates) {
                     let tool_use: ToolUse[] | undefined;
@@ -1775,6 +1787,7 @@ export class GeminiModelDefinition implements ModelDefinition<GenerateContentPro
         });
 
         return Object.assign(stream, {
+            finishSignalReceived: () => finishSignalReceived,
             finalizePromptCacheDiagnostic: () => cacheExecution.diagnostic,
             finalizeConversation: () =>
                 finalizeGeminiConversation(

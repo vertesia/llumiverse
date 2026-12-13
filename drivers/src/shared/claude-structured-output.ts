@@ -302,5 +302,6 @@ export function withClaudeStructuredOutputFallback(
         [Symbol.asyncIterator]: () => chunks(),
         finalizeConversation: () => active.finalizeConversation?.(),
         finalizePromptCacheDiagnostic: () => active.finalizePromptCacheDiagnostic?.(),
+        finishSignalReceived: () => active.finishSignalReceived?.() ?? true,
     };
 }
