@@ -269,12 +269,24 @@ describe('editConversation across all 5 native formats', () => {
 
             const afterIndex = inspectConversation(result.conversation, { format });
             expect(afterIndex.media_block_count).toBe(0);
-            expect(afterIndex.thinking_block_count).toBe(0);
             expect(afterIndex.tool_call_count).toBeGreaterThanOrEqual(1);
             expect(afterIndex.tool_result_count).toBeGreaterThanOrEqual(1);
             const thinkingSummary = result.applied.find((a) => a.op === 'strip_thinking');
-            expect(thinkingSummary?.affected_turns.length).toBe(1);
-            expect(thinkingSummary?.approx_tokens_delta).toBeLessThan(0);
+            if (format === 'openai-responses') {
+                // OpenAI Responses binds `rs_*` reasoning items to their paired `fc_*` function_call items,
+                // so strip_thinking preserves paired reasoning instead of orphaning `fc_*`.
+                expect(afterIndex.thinking_block_count).toBe(1);
+                expect(thinkingSummary?.affected_turns).toEqual([]);
+                expect(result.warnings.some((w) => w.includes('OpenAI Responses reasoning items'))).toBe(true);
+                const arr = (result.conversation as { _arrayConversation: Array<Record<string, unknown>> })
+                    ._arrayConversation;
+                expect(arr[1]).toMatchObject({ type: 'reasoning', id: 'rs_1', encrypted_content: 'enc_1' });
+                expect(arr[2]).toMatchObject({ type: 'function_call', id: 'fc_1', call_id: 'call_resp_1' });
+            } else {
+                expect(afterIndex.thinking_block_count).toBe(0);
+                expect(thinkingSummary?.affected_turns.length).toBe(1);
+                expect(thinkingSummary?.approx_tokens_delta).toBeLessThan(0);
+            }
 
             // Top-level metadata and system keys remain intact.
             const out = result.conversation as Record<string, unknown>;
@@ -831,5 +843,136 @@ describe('editConversation across all 5 native formats', () => {
                 format: 'anthropic',
             }),
         ).toThrowError(/No tool call found/i);
+    });
+
+    it('preserves OpenAI Responses reasoning items paired with function_calls and assistant messages, while stripping dangling ones', () => {
+        const conv = {
+            _arrayConversation: [
+                { type: 'message', role: 'user', content: 'Run analysis.' },
+                // Paired reasoning + parallel function calls
+                {
+                    type: 'reasoning',
+                    id: 'rs_0773af2c794bd09a006b1f0a069a9887d1a96412c36a94d9fc',
+                    summary: [{ type: 'summary_text', text: 'Plan calls' }],
+                    encrypted_content: 'enc_pair_1',
+                },
+                {
+                    type: 'function_call',
+                    id: 'fc_0773af2c794bd09a006b1f0a078f7087d196b8641cd8e1aa18',
+                    call_id: 'call_1',
+                    name: 'search_docs',
+                    arguments: '{"q":"a"}',
+                },
+                {
+                    type: 'function_call',
+                    id: 'fc_parallel_2',
+                    call_id: 'call_2',
+                    name: 'fetch_doc',
+                    arguments: '{"id":"b"}',
+                },
+                { type: 'function_call_output', call_id: 'call_1', output: LARGE_TEXT },
+                { type: 'function_call_output', call_id: 'call_2', output: 'ok' },
+                // Paired reasoning + assistant message
+                {
+                    type: 'reasoning',
+                    id: 'rs_msg',
+                    summary: [{ type: 'summary_text', text: 'Draft answer' }],
+                    encrypted_content: 'enc_msg',
+                },
+                {
+                    type: 'message',
+                    id: 'msg_1',
+                    role: 'assistant',
+                    content: [{ type: 'output_text', text: 'Intermediate findings.' }],
+                },
+                { type: 'message', role: 'user', content: 'Continue.' },
+                // Standalone dangling reasoning turn (no following output item)
+                {
+                    type: 'reasoning',
+                    id: 'rs_dangling',
+                    summary: [{ type: 'summary_text', text: 'Cut off before output' }],
+                    encrypted_content: 'enc_dangling',
+                },
+                { type: 'message', role: 'user', content: 'Please retry.' },
+                // In-flight edit turn (protected)
+                {
+                    type: 'reasoning',
+                    id: 'rs_inflight',
+                    summary: [{ type: 'summary_text', text: 'Editing context' }],
+                    encrypted_content: 'enc_inflight',
+                },
+                {
+                    type: 'function_call',
+                    id: 'fc_inflight',
+                    call_id: 'call_edit',
+                    name: 'edit_context_window',
+                    arguments: '{}',
+                },
+            ],
+            _llumiverse_meta: { turnNumber: 4 },
+        };
+
+        const inFlight = findInFlightTurnIndex(conv, { format: 'openai-responses' });
+        const res = editConversation(
+            conv,
+            [
+                { op: 'replace_tool_result', call_id: 'call_1', replacement: 'Compact search summary.' },
+                { op: 'strip_thinking' },
+            ],
+            { format: 'openai-responses', protected_from_turn: inFlight },
+        );
+
+        const items = (res.conversation as { _arrayConversation: Array<Record<string, unknown>> })._arrayConversation;
+        // Both paired reasoning items stay immediately before their paired items.
+        expect(items.findIndex((i) => i.id === 'rs_0773af2c794bd09a006b1f0a069a9887d1a96412c36a94d9fc')).toBe(1);
+        expect(items.findIndex((i) => i.id === 'fc_0773af2c794bd09a006b1f0a078f7087d196b8641cd8e1aa18')).toBe(2);
+        expect(items.findIndex((i) => i.id === 'rs_msg')).toBeGreaterThan(-1);
+        expect(items.findIndex((i) => i.id === 'msg_1')).toBe(items.findIndex((i) => i.id === 'rs_msg') + 1);
+        // The dangling standalone reasoning item IS stripped.
+        expect(items.some((i) => i.id === 'rs_dangling')).toBe(false);
+        // The in-flight turn stays intact.
+        expect(items.some((i) => i.id === 'rs_inflight')).toBe(true);
+        expect(items.some((i) => i.id === 'fc_inflight')).toBe(true);
+        expect(res.warnings.some((w) => w.includes('OpenAI Responses reasoning items'))).toBe(true);
+        expect(validateConversation(res.conversation, { format: 'openai-responses' }).valid).toBe(true);
+    });
+
+    it('keeps OpenAI Responses reasoning, image_generation_call/item_reference, and function_call grouped in one turn for drop_turns', () => {
+        const conv = {
+            _arrayConversation: [
+                { type: 'message', role: 'user', content: 'Draw and look up.' },
+                {
+                    type: 'reasoning',
+                    id: 'rs_img_fc',
+                    summary: [{ type: 'summary_text', text: 'Generate image then lookup' }],
+                    encrypted_content: 'enc_img_fc',
+                },
+                { type: 'item_reference', id: 'img_1' },
+                {
+                    type: 'function_call',
+                    id: 'fc_after_img',
+                    call_id: 'call_after_img',
+                    name: 'lookup',
+                    arguments: '{}',
+                },
+                { type: 'function_call_output', call_id: 'call_after_img', output: 'done' },
+                { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Finished.' }] },
+            ],
+            _llumiverse_meta: { turnNumber: 2 },
+        };
+
+        const index = inspectConversation(conv, { format: 'openai-responses' });
+        // Turn 0: user, Turn 1: assistant(reasoning + item_reference + function_call), Turn 2: tool(output), Turn 3: assistant
+        expect(index.turn_count).toBe(4);
+        expect(index.turns[1].raw_indices).toEqual([1, 3]);
+
+        // Dropping turn 1 expands to [1..2] and removes reasoning, item_reference, function_call, and output together.
+        const res = editConversation(conv, [{ op: 'drop_turns', from: 1, to: 1 }], { format: 'openai-responses' });
+        const items = (res.conversation as { _arrayConversation: Array<Record<string, unknown>> })._arrayConversation;
+        expect(items).toHaveLength(2);
+        expect(
+            items.some((i) => i.type === 'reasoning' || i.type === 'function_call' || i.type === 'item_reference'),
+        ).toBe(false);
+        expect(validateConversation(res.conversation, { format: 'openai-responses' }).valid).toBe(true);
     });
 });

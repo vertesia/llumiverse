@@ -425,33 +425,38 @@ export function editConversation(
     // `slots[i]` holds the replacement array of items for original raw index `i` (default `[clonedItems[i]]`).
     const slots: UnknownRecord[][] = clonedItems.map((item) => [item]);
 
-    // Phase 3: strip_thinking (per original raw index).
+    // Phase 3: strip_thinking (per turn so multi-item turns such as OpenAI Responses see their paired sibling items).
     for (const op of stripThinkingOps) {
         let totalRemoved = 0;
         let tokensDelta = 0;
+        let skippedPairedThinkingTurns = 0;
         const affected: number[] = [];
         for (let t = op.from; t <= op.to; t++) {
             const [rawStart, rawEnd] = turns[t].raw_indices;
-            let turnRemoved = 0;
-            let beforeChars = 0;
-            let afterChars = 0;
+            const turnItems: UnknownRecord[] = [];
             for (let rawIdx = rawStart; rawIdx <= rawEnd; rawIdx++) {
-                const current = slots[rawIdx];
-                if (current.length === 0) continue;
-                const slotBefore = current.reduce((sum, item) => sum + estimateSerializedChars(item), 0);
-                const res = adapter.stripThinking(current, 0, current.length - 1);
-                if (res.removed > 0) {
-                    beforeChars += slotBefore;
-                    afterChars += res.items.reduce((sum, item) => sum + estimateSerializedChars(item), 0);
-                    slots[rawIdx] = res.items;
-                    turnRemoved += res.removed;
-                }
+                turnItems.push(...slots[rawIdx]);
             }
-            if (turnRemoved > 0) {
-                totalRemoved += turnRemoved;
+            if (turnItems.length === 0) continue;
+            const beforeChars = turnItems.reduce((sum, item) => sum + estimateSerializedChars(item), 0);
+            const res = adapter.stripThinking(turnItems, 0, turnItems.length - 1);
+            if (res.removed > 0) {
+                const afterChars = res.items.reduce((sum, item) => sum + estimateSerializedChars(item), 0);
+                slots[rawStart] = res.items;
+                for (let rawIdx = rawStart + 1; rawIdx <= rawEnd; rawIdx++) {
+                    slots[rawIdx] = [];
+                }
+                totalRemoved += res.removed;
                 affected.push(t);
                 tokensDelta += estimateTokensFromChars(afterChars) - estimateTokensFromChars(beforeChars);
+            } else if (format === 'openai-responses' && turns[t].has_thinking) {
+                skippedPairedThinkingTurns++;
             }
+        }
+        if (skippedPairedThinkingTurns > 0) {
+            warnings.push(
+                `Preserved OpenAI Responses reasoning items in ${skippedPairedThinkingTurns} turn${skippedPairedThinkingTurns === 1 ? '' : 's'} because they are paired with following output items; use drop_turns or summarize_range to remove whole turns.`,
+            );
         }
         applied.push({
             op: 'strip_thinking',

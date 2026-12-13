@@ -1763,10 +1763,151 @@ export function sanitizeResponsesToolCallNames(
  * `multi_tool_use.parallel`, dotted) would fail every later turn with a 400, so the request carries a safe
  * name. The stored conversation keeps the emitted name.
  */
+const RESPONSES_ASSISTANT_OUTPUT_TYPES = new Set([
+    'reasoning',
+    'function_call',
+    'image_generation_call',
+    'item_reference',
+    'web_search_call',
+    'file_search_call',
+    'code_interpreter_call',
+    'computer_call',
+    'local_shell_call',
+    'shell_call',
+    'mcp_call',
+    'mcp_list_tools',
+    'mcp_approval_request',
+    'custom_tool_call',
+    'apply_patch_call',
+    'tool_search_call',
+]);
+
+function isResponsesAssistantItem(item: ResponseInputItem): boolean {
+    const type = (item as { type?: unknown }).type;
+    if (typeof type === 'string' && RESPONSES_ASSISTANT_OUTPUT_TYPES.has(type)) return true;
+    return 'role' in item && item.role === 'assistant';
+}
+
+function isResponsesReasoningFollower(item: ResponseInputItem): boolean {
+    const type = (item as { type?: unknown }).type;
+    if (type === 'reasoning') return false;
+    return isResponsesAssistantItem(item);
+}
+
+/**
+ * Enforce OpenAI Responses API reasoning/function_call pairing on the request input without mutating caller items:
+ * - A `function_call` carrying a server item `id` (`fc_...`) without a preceding `reasoning` item in its assistant
+ *   turn causes OpenAI to reject the request with 400 ("Item 'fc_...' of type 'function_call' was provided without
+ *   its required 'reasoning' item: 'rs_...'"). Stripping only the optional server `id` preserves `call_id` (and its
+ *   `function_call_output` symmetry), `name`, and `arguments` while allowing stateless replay.
+ * - A `reasoning` item (`rs_...`) with no following assistant output item in its turn causes OpenAI to reject with
+ *   400 ("Item 'rs_...' of type 'reasoning' was provided without its required following item"). Dropping the dangling
+ *   reasoning item avoids that failure.
+ *
+ * Valid `[reasoning, function_call, ...]` turns are returned untouched so prompt caching and encrypted reasoning
+ * replay are completely unaffected.
+ */
+export function sanitizeResponsesReasoningPairing(
+    items: ResponseInputItem[],
+    options?: {
+        logger?: Logger;
+        provider?: string;
+        model?: string;
+        isReasoningModel?: boolean;
+    },
+): ResponseInputItem[] {
+    let hasReasoningInBlock = false;
+    let sawAnyReasoning = false;
+    let strippedFunctionCallIds = 0;
+    let firstStrippedId: string | undefined;
+    let droppedReasoningCount = 0;
+    let firstDroppedReasoningId: string | undefined;
+    let changed = false;
+
+    const result: ResponseInputItem[] = [];
+    for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (!isResponsesAssistantItem(item)) {
+            hasReasoningInBlock = false;
+            result.push(item);
+            continue;
+        }
+
+        if (item.type === 'reasoning') {
+            sawAnyReasoning = true;
+            let hasFollower = false;
+            for (let j = i + 1; j < items.length; j++) {
+                const candidate = items[j];
+                if (!isResponsesAssistantItem(candidate)) break;
+                if (isResponsesReasoningFollower(candidate)) {
+                    hasFollower = true;
+                    break;
+                }
+            }
+            if (!hasFollower) {
+                droppedReasoningCount++;
+                if (!firstDroppedReasoningId && typeof item.id === 'string') {
+                    firstDroppedReasoningId = item.id;
+                }
+                changed = true;
+                continue;
+            }
+            hasReasoningInBlock = true;
+            result.push(item);
+            continue;
+        }
+
+        if (
+            item.type === 'function_call' &&
+            !hasReasoningInBlock &&
+            typeof item.id === 'string' &&
+            item.id.length > 0
+        ) {
+            const { id, ...withoutId } = item;
+            strippedFunctionCallIds++;
+            if (!firstStrippedId) firstStrippedId = id;
+            changed = true;
+            result.push(withoutId);
+            continue;
+        }
+
+        result.push(item);
+    }
+
+    if (options?.logger) {
+        if (droppedReasoningCount > 0) {
+            options.logger.warn(
+                {
+                    provider: options.provider,
+                    model: options.model,
+                    dropped_reasoning_count: droppedReasoningCount,
+                    first_reasoning_id: firstDroppedReasoningId,
+                },
+                '[OpenAI] Dropped dangling reasoning items without a following assistant output item',
+            );
+        }
+        if (strippedFunctionCallIds > 0 && (options.isReasoningModel || sawAnyReasoning)) {
+            options.logger.warn(
+                {
+                    provider: options.provider,
+                    model: options.model,
+                    stripped_function_call_id_count: strippedFunctionCallIds,
+                    first_function_call_id: firstStrippedId,
+                },
+                '[OpenAI] Stripped server item id from orphaned function_call items missing their paired reasoning item',
+            );
+        }
+    }
+
+    return changed ? result : items;
+}
+
 /**
  * The request input for a conversation. Only the request copy changes; the conversation returned to the caller keeps
  * what it holds, so a later turn on another model still has every attachment:
  * - tool calls get names the endpoint accepts;
+ * - orphaned function_call server IDs and dangling reasoning items are sanitized for replay
+ *   ({@link sanitizeResponsesReasoningPairing});
  * - tool outputs keep only the attachments the model can read, judged on the source model of a deployment alias
  *   ({@link omitUnreadableToolOutputParts}).
  */
@@ -1776,9 +1917,16 @@ function replayableResponsesInput(
     driver: Pick<OpenAIResponsesContext, 'logger' | 'provider' | 'getPromptCacheSourceModel'>,
 ): ResponseInputItem[] {
     const names = new ReplayedToolNames(options.tools);
-    const input = sanitizeResponsesToolCallNames(conversation, names);
+    const named = sanitizeResponsesToolCallNames(conversation, names);
     names.logRewrites(driver.logger, { provider: driver.provider, model: options.model });
-    return omitUnreadableToolOutputParts(input, 'openai_responses', driver.getPromptCacheSourceModel(options.model), {
+    const sourceModel = driver.getPromptCacheSourceModel(options.model);
+    const paired = sanitizeResponsesReasoningPairing(named, {
+        logger: driver.logger,
+        provider: driver.provider,
+        model: options.model,
+        isReasoningModel: isOpenAIReasoningModel(sourceModel),
+    });
+    return omitUnreadableToolOutputParts(paired, 'openai_responses', sourceModel, {
         provider: driver.provider,
         logger: driver.logger,
     });
@@ -1791,26 +1939,52 @@ export function convertOpenAIFunctionItemsToText(items: ResponseInputItem[]): Re
     });
     if (!hasFunctionItems) return items;
 
-    return items.map((item) => {
+    const result: ResponseInputItem[] = [];
+    for (let i = 0; i < items.length; i++) {
+        const item = items[i];
         const typed = item as OpenAIFunctionItem;
+        if (typed.type === 'reasoning') {
+            // Drop reasoning items whose only paired followers in this assistant block are function_call items
+            // being converted to plain text so no `rs_*` item is left orphaned before a synthetic text message.
+            let hasSurvivingNonFunctionFollower = false;
+            let hasConvertedFunctionCallFollower = false;
+            for (let j = i + 1; j < items.length; j++) {
+                const candidate = items[j];
+                if (!isResponsesAssistantItem(candidate)) break;
+                if (candidate.type === 'reasoning') continue;
+                if (candidate.type === 'function_call') {
+                    hasConvertedFunctionCallFollower = true;
+                } else {
+                    hasSurvivingNonFunctionFollower = true;
+                }
+            }
+            if (hasConvertedFunctionCallFollower && !hasSurvivingNonFunctionFollower) {
+                continue;
+            }
+            result.push(item);
+            continue;
+        }
         if (typed.type === 'function_call') {
             const argsStr = typed.arguments || '';
             const truncated = argsStr.length > 500 ? `${argsStr.substring(0, 500)}...` : argsStr;
-            return {
+            result.push({
                 role: 'assistant' as const,
                 content: `[Tool call: ${typed.name}(${truncated})]`,
-            };
+            });
+            continue;
         }
         if (typed.type === 'function_call_output') {
             const output = typed.output || 'No output';
             const truncated = output.length > 500 ? `${output.substring(0, 500)}...` : output;
-            return {
+            result.push({
                 role: 'user' as const,
                 content: `[Tool result: ${truncated}]`,
-            };
+            });
+            continue;
         }
-        return item;
-    });
+        result.push(item);
+    }
+    return result;
 }
 
 function getToolDefinitions(tools: ToolDefinition[] | undefined | null): OpenAI.Responses.FunctionTool[] | undefined {
