@@ -73,7 +73,7 @@ export class OpenRouterDriver extends OpenAIChatCompletionsDriverBase<OpenRouter
         signal?: AbortSignal,
     ): Promise<OpenAIChatCompletionsResponse> {
         const response = await this.service.chat.send(
-            { chatRequest: toOpenRouterRequest(payload, false, options.model_options) },
+            { chatRequest: toOpenRouterRequest(payload, false, options) },
             this.getOpenRouterRequestOptions(options, signal),
         );
         const result = asOpenRouterChatResult(response);
@@ -86,7 +86,7 @@ export class OpenRouterDriver extends OpenAIChatCompletionsDriverBase<OpenRouter
         signal?: AbortSignal,
     ): Promise<ReadableStream> {
         const response = await this.service.chat.send(
-            { chatRequest: toOpenRouterRequest(payload, true, options.model_options) },
+            { chatRequest: toOpenRouterRequest(payload, true, options) },
             this.getOpenRouterRequestOptions(options, signal),
         );
         const stream = asOpenRouterChatStream(response);
@@ -232,21 +232,32 @@ function mediaFormat(mimeType: string): string {
     return mimeType.split('/')[1] ?? mimeType;
 }
 
+function shouldEnableOpenRouterCacheControl(model: string, options: ExecutionOptions): boolean {
+    const modelOptions = options.model_options as { cache_enabled?: boolean } | undefined;
+    if (modelOptions?.cache_enabled === true) return true;
+    if (modelOptions?.cache_enabled === false) return false;
+    // Anthropic models on OpenRouter require top-level `cache_control: { type: 'ephemeral' }`
+    // to activate prompt caching (0% -> 100% cache hit); auto-enable when a conversation cache key is supplied.
+    return options.prompt_cache_key !== undefined && model.toLowerCase().startsWith('anthropic/claude');
+}
+
 function toOpenRouterRequest(
     payload: OpenAIChatCompletionsPayload,
     stream: false,
-    modelOptions: ExecutionOptions['model_options'],
+    options: ExecutionOptions,
 ): ChatRequest & { stream: false };
 function toOpenRouterRequest(
     payload: OpenAIChatCompletionsPayload,
     stream: true,
-    modelOptions: ExecutionOptions['model_options'],
+    options: ExecutionOptions,
 ): ChatRequest & { stream: true };
 function toOpenRouterRequest(
     payload: OpenAIChatCompletionsPayload,
     stream: boolean,
-    modelOptions: ExecutionOptions['model_options'],
+    options: ExecutionOptions,
 ): ChatRequest {
+    const promptCacheKey = options.prompt_cache_key;
+    const enableCacheControl = shouldEnableOpenRouterCacheControl(payload.model, options);
     return {
         model: payload.model,
         messages: payload.messages.map(toOpenRouterMessage),
@@ -263,7 +274,9 @@ function toOpenRouterRequest(
         toolChoice: payload.tool_choice as ChatRequest['toolChoice'],
         parallelToolCalls: payload.parallel_tool_calls,
         responseFormat: toOpenRouterResponseFormat(payload.response_format),
-        provider: toOpenRouterProviderPreferences(modelOptions),
+        provider: toOpenRouterProviderPreferences(options.model_options),
+        ...(promptCacheKey ? { promptCacheKey, sessionId: promptCacheKey } : {}),
+        ...(enableCacheControl ? { cacheControl: { type: 'ephemeral' } } : {}),
         stream,
         ...(stream ? { streamOptions: { includeUsage: true } } : {}),
     } as ChatRequest;
