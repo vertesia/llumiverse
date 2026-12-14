@@ -155,7 +155,7 @@
         "@llumiverse/core": "workspace:*",
         "@mistralai/mistralai": "^4.0.0",
         "@openrouter/sdk": "^1.5.160",
-        "@vertesia/api-fetch-client": "^1.5.1",
+        "@vertesia/api-fetch-client": "^1.6.0",
         "eventsource": "^5.1.7",
         "google-auth-library": "catalog:",
         "groq-sdk": "^1.6.0",
