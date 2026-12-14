@@ -458,7 +458,7 @@ describe('OpenRouterDriver native SDK transport', () => {
         } as never);
 
         await driver.requestTextCompletion(
-            { model: 'anthropic/claude-haiku-5.5', messages: [{ role: 'user', content: 'hello' }] },
+            { messages: [{ role: 'user', content: 'hello' }] },
             { model: 'anthropic/claude-haiku-5.5', prompt_cache_key: 'agent-run-123' },
         );
 
@@ -472,7 +472,7 @@ describe('OpenRouterDriver native SDK transport', () => {
 
         // Non-Anthropic models omit cacheControl unless cache_enabled=true is explicitly set
         await driver.requestTextCompletion(
-            { model: 'qwen/qwen4-max', messages: [{ role: 'user', content: 'hello' }] },
+            { messages: [{ role: 'user', content: 'hello' }] },
             { model: 'qwen/qwen4-max', prompt_cache_key: 'agent-run-123' },
         );
         expect(send.mock.calls[1][0].chatRequest.cacheControl).toBeUndefined();
