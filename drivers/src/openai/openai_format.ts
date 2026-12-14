@@ -367,6 +367,22 @@ export async function formatOpenAILikeMultimodalPrompt(
                 content: parts,
             };
             others.push(audioMsg);
+        } else if (msg.role === PromptRole.assistant && msg.tool_use && msg.tool_use.length > 0) {
+            if (msg.content) {
+                others.push({
+                    type: 'message',
+                    role: 'assistant',
+                    content: msg.content,
+                });
+            }
+            for (const [idx, tu] of msg.tool_use.entries()) {
+                others.push({
+                    type: 'function_call',
+                    call_id: tu.id || `call_${idx}`,
+                    name: tu.tool_name,
+                    arguments: typeof tu.tool_input === 'string' ? tu.tool_input : JSON.stringify(tu.tool_input ?? {}),
+                });
+            }
         } else if (msg.role !== PromptRole.negative) {
             const inputMsg: EasyInputMessage = {
                 type: 'message',

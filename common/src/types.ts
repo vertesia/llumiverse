@@ -1003,6 +1003,11 @@ export interface PromptSegment {
      */
     tool_use_id?: string;
     /**
+     * Structured tool calls requested by the assistant in this segment (used when replaying
+     * stateless multi-turn tool histories across providers).
+     */
+    tool_use?: ToolUse<unknown>[];
+    /**
      * Gemini thinking models require thought_signature to be passed back with tool results.
      * This should be copied from the ToolUse.thought_signature when sending tool responses.
      */

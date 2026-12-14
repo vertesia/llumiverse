@@ -1325,6 +1325,37 @@ export class GeminiModelDefinition implements ModelDefinition<GenerateContentPro
                     }
                 }
 
+                if (msg.role === PromptRole.assistant && msg.tool_use && msg.tool_use.length > 0) {
+                    for (const [idx, tu] of msg.tool_use.entries()) {
+                        let args: Record<string, unknown> = {};
+                        if (typeof tu.tool_input === 'string') {
+                            try {
+                                const parsed = JSON.parse(tu.tool_input);
+                                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                                    args = parsed as Record<string, unknown>;
+                                }
+                            } catch {
+                                args = {};
+                            }
+                        } else if (
+                            tu.tool_input &&
+                            typeof tu.tool_input === 'object' &&
+                            !Array.isArray(tu.tool_input)
+                        ) {
+                            args = tu.tool_input as Record<string, unknown>;
+                        }
+                        const callId = tu.id || `call_${idx}`;
+                        callNamesById.set(callId, tu.tool_name);
+                        parts.push({
+                            functionCall: {
+                                id: callId,
+                                name: tu.tool_name,
+                                args,
+                            },
+                        });
+                    }
+                }
+
                 if (parts.length > 0) {
                     if (msg.role === PromptRole.safety) {
                         safety.push({

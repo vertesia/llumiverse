@@ -530,6 +530,23 @@ export async function formatConversePrompt(
             for (const file of segment.files ?? []) {
                 contentBlocks.push(await processFileToContentBlock(file));
             }
+            if (segment.role === PromptRole.assistant && segment.tool_use?.length) {
+                for (const tu of segment.tool_use) {
+                    const input =
+                        tu.tool_input && typeof tu.tool_input === 'object' && !Array.isArray(tu.tool_input)
+                            ? tu.tool_input
+                            : tu.tool_input !== undefined
+                              ? { value: tu.tool_input }
+                              : {};
+                    contentBlocks.push({
+                        toolUse: {
+                            toolUseId: tu.id,
+                            name: tu.tool_name,
+                            input: input as NonNullable<ContentBlock.ToolUseMember['toolUse']['input']>,
+                        },
+                    });
+                }
+            }
             //If there are no content blocks, skip this message
             if (contentBlocks.length !== 0) {
                 const message = { content: contentBlocks, role: roleConversion(segment.role) };

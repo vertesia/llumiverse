@@ -1262,10 +1262,27 @@ export abstract class OpenAIChatCompletionsProtocol<DriverT> {
                 }
 
                 const role = segment.role === PromptRole.assistant ? 'assistant' : 'user';
-                messages.push({
-                    role,
-                    content,
-                });
+                if (role === 'assistant' && segment.tool_use && segment.tool_use.length > 0) {
+                    const tool_calls = segment.tool_use.map((tu, idx) => ({
+                        id: tu.id || `call_${idx}`,
+                        type: 'function' as const,
+                        function: {
+                            name: tu.tool_name,
+                            arguments:
+                                typeof tu.tool_input === 'string' ? tu.tool_input : JSON.stringify(tu.tool_input ?? {}),
+                        },
+                    }));
+                    messages.push({
+                        role: 'assistant',
+                        content: typeof content === 'string' && !content ? null : content,
+                        tool_calls,
+                    });
+                } else {
+                    messages.push({
+                        role,
+                        content,
+                    });
+                }
             }
         }
 
