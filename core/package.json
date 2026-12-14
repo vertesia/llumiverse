@@ -71,7 +71,7 @@
         "url": "git+ssh://git@github.com/vertesia/llumiverse.git"
     },
     "devDependencies": {
-        "@vertesia/api-fetch-client": "^1.5.1",
+        "@vertesia/api-fetch-client": "^1.6.0",
         "rimraf": "^6.1.4",
         "typescript": "catalog:",
         "vitest": "catalog:"
