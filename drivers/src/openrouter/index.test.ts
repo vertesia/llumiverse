@@ -448,6 +448,37 @@ describe('OpenRouterDriver native SDK transport', () => {
         });
     });
 
+    it('forwards prompt_cache_key, sessionId, and Anthropic ephemeral cacheControl on OpenRouter requests', async () => {
+        const driver = new OpenRouterDriver({ apiKey: 'test-key' });
+        const send = vi.spyOn(driver.service.chat, 'send').mockResolvedValue({
+            id: 'gen-cache',
+            model: 'anthropic/claude-haiku-5.5',
+            choices: [{ index: 0, finishReason: 'stop', message: { role: 'assistant', content: 'ok' } }],
+            usage: { promptTokens: 100, completionTokens: 5, totalTokens: 105 },
+        } as never);
+
+        await driver.requestTextCompletion(
+            { messages: [{ role: 'user', content: 'hello' }] },
+            { model: 'anthropic/claude-haiku-5.5', prompt_cache_key: 'agent-run-123' },
+        );
+
+        expect(send.mock.calls[0][0]).toMatchObject({
+            chatRequest: {
+                promptCacheKey: 'agent-run-123',
+                sessionId: 'agent-run-123',
+                cacheControl: { type: 'ephemeral' },
+            },
+        });
+
+        // Non-Anthropic models omit cacheControl unless cache_enabled=true is explicitly set
+        await driver.requestTextCompletion(
+            { messages: [{ role: 'user', content: 'hello' }] },
+            { model: 'qwen/qwen4-max', prompt_cache_key: 'agent-run-123' },
+        );
+        expect(send.mock.calls[1][0].chatRequest.cacheControl).toBeUndefined();
+        expect(send.mock.calls[1][0].chatRequest.promptCacheKey).toBe('agent-run-123');
+    });
+
     it('classifies native request timeouts as retryable', () => {
         const driver = new OpenRouterDriver({ apiKey: 'test-key' });
         const error = driver.formatLlumiverseError(new RequestTimeoutError('timed out'), {

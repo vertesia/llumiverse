@@ -583,9 +583,34 @@ const openaiChatAdapter: FormatAdapter = {
 // 3. OpenAI Responses API
 // ---------------------------------------------------------------------------
 
+const RESPONSES_ASSISTANT_OUTPUT_TYPES = new Set([
+    'reasoning',
+    'function_call',
+    'compaction',
+    'image_generation_call',
+    'item_reference',
+    'web_search_call',
+    'file_search_call',
+    'code_interpreter_call',
+    'computer_call',
+    'local_shell_call',
+    'shell_call',
+    'mcp_call',
+    'mcp_list_tools',
+    'mcp_approval_request',
+    'custom_tool_call',
+    'apply_patch_call',
+    'tool_search_call',
+]);
+
 function isResponsesAssistantSide(item: UnknownRecord): boolean {
-    if (item.type === 'reasoning' || item.type === 'function_call' || item.type === 'compaction') return true;
+    if (typeof item.type === 'string' && RESPONSES_ASSISTANT_OUTPUT_TYPES.has(item.type)) return true;
     return item.role === 'assistant';
+}
+
+function isResponsesReasoningPairedOutput(item: UnknownRecord): boolean {
+    if (item.type === 'reasoning' || item.type === 'compaction') return false;
+    return isResponsesAssistantSide(item);
 }
 
 const openaiResponsesAdapter: FormatAdapter = {
@@ -769,13 +794,31 @@ const openaiResponsesAdapter: FormatAdapter = {
     },
 
     stripThinking(items, rawStart, rawEnd) {
+        // In the OpenAI Responses API, a `reasoning` item (`rs_*`) is paired with the following assistant output
+        // item(s) (`function_call` `fc_*`, `message` `msg_*`, `image_generation_call`, …) in the same turn.
+        // Removing `rs_*` while keeping `fc_*` causes OpenAI to reject the next turn with:
+        // "Item 'fc_...' of type 'function_call' was provided without its required 'reasoning' item: 'rs_...'."
+        // Only strip standalone/dangling `reasoning` items that have no paired output item following them in the
+        // same assistant turn.
         let removed = 0;
         const next: UnknownRecord[] = [];
         for (let i = 0; i < items.length; i++) {
             const item = items[i];
             if (i >= rawStart && i <= rawEnd && item.type === 'reasoning') {
-                removed++;
-                continue;
+                let hasPairedFollower = false;
+                for (let j = i + 1; j < items.length; j++) {
+                    const follower = items[j];
+                    if (follower.type === 'reasoning') continue;
+                    if (!isResponsesAssistantSide(follower) || follower.type === 'compaction') break;
+                    if (isResponsesReasoningPairedOutput(follower)) {
+                        hasPairedFollower = true;
+                        break;
+                    }
+                }
+                if (!hasPairedFollower) {
+                    removed++;
+                    continue;
+                }
             }
             next.push(item);
         }
