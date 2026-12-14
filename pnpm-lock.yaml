@@ -275,8 +275,8 @@ importers:
         version: 7.30.2
     devDependencies:
       '@vertesia/api-fetch-client':
-        specifier: ^1.5.1
-        version: 1.5.1
+        specifier: ^1.6.0
+        version: 1.6.0
       rimraf:
         specifier: ^6.1.4
         version: 6.1.4
@@ -353,8 +353,8 @@ importers:
         specifier: ^1.5.160
         version: 1.5.184
       '@vertesia/api-fetch-client':
-        specifier: ^1.5.1
-        version: 1.5.1
+        specifier: ^1.6.0
+        version: 1.6.0
       eventsource:
         specifier: ^5.1.7
         version: 5.1.7
@@ -1355,8 +1355,8 @@ packages:
     resolution: {integrity: sha512-SnbaqayTVFEA6/tYumdF0UmybY0KHyKwGPBXnyckFlrrKdhWFrL3a2HIPXHjht5ZOElKGcXfD2D63P36btb+ww==}
     engines: {node: '>=20.0.0'}
 
-  '@vertesia/api-fetch-client@1.5.1':
-    resolution: {integrity: sha512-P/zpxgKFovFn1ItJhqbNdTIjx/k65HZeONzeg4QfpkdmW2FuIg6DRKmQ1uYbGIBwa7lnkwC3LSb/tiXctOeRAw==}
+  '@vertesia/api-fetch-client@1.6.0':
+    resolution: {integrity: sha512-6hs5KaPZZRVXb039jwexesZphGFKp2gMyP3YIR7MV1AOlc2ALtGqlm2O3EOaXm5bAvfa7XBwFkufGhxxOTF/Yg==}
 
   '@vitest/mocker@5.1.2':
     resolution: {integrity: sha512-UGc97wUIy0Ji2+9GxzHEJiOhiwkaukgE7VYcUNnjpX3sWnwQ8XogmNXX4WyOukxYgKb8Nh2XFa7KId0ZjpmVhQ==}
@@ -3627,7 +3627,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@vertesia/api-fetch-client@1.5.1':
+  '@vertesia/api-fetch-client@1.6.0':
     dependencies:
       eventsource-parser: 4.1.3
 
