@@ -1,6 +1,6 @@
 {
     "name": "@llumiverse/drivers",
-    "version": "1.7.0-dev.20261209.102452Z",
+    "version": "1.7.0-dev.20261216.095830Z",
     "type": "module",
     "description": "LLM driver implementations. Currently supported are: openai, huggingface, bedrock, replicate.",
     "files": [
@@ -165,10 +165,10 @@
         "replicate": "^1.4.0",
         "together-ai": "^1.2.0"
     },
-    "gitHead": "7efcccd8f71f27df1f975351d1101753abd180f7",
+    "gitHead": "8f28f5f8a9fa93e8822a88c3885192fb81ff6641",
     "releaseIdentity": {
-        "source_sha": "7efcccd8f71f27df1f975351d1101753abd180f7",
+        "source_sha": "8f28f5f8a9fa93e8822a88c3885192fb81ff6641",
         "dependency_sha": "",
-        "lock_sha256": "b8ef790d2f6cfd45f339b537250681c0e32321553f2e438bcd151cef17c64efa"
+        "lock_sha256": "a1e9473eaf19d349c41353acac46948a1aec88bcc2a030798c2503ace436f76b"
     }
 }
