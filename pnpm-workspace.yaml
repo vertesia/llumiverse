@@ -55,8 +55,9 @@ overrides:
   # ============================
   # Standard CVE overrides
   # ============================
-  # Vite and launch-editor Windows disclosure and command execution advisories.
-  vite: ^8.3.4
+  # Vite and launch-editor Windows disclosure and command execution advisories, and GHSA-p4f5-76q4-ffq7:
+  # remote code execution through a network-exposed dev server, fixed in 8.3.7.
+  vite: "^8.4.0"
   "brace-expansion@>=3.0.0 <5.0.12": 5.0.12
   # GHSA-7p8r-x3mc-p8w7, GHSA-5jgf-p345-68v8, GHSA-f65p-4m7j-42xc,
   # GHSA-fph4-wmhf-6fwf, GHSA-jqff-g426-hqxp, GHSA-qw65-cvwx-89v3, GHSA-58mr-gqgx-xq4g,
