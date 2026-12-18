@@ -262,6 +262,33 @@ describe('MistralAIDriver official SDK transport', () => {
         });
     });
 
+    it.each([
+        ['none', undefined],
+        ['minimal', 'low'],
+        ['low', 'low'],
+        ['medium', 'low'],
+        ['high', 'high'],
+        ['xhigh', 'high'],
+        ['max', 'max'],
+    ] as const)(
+        'normalizes mistral-5-flash effort %s -> %s for La Plateforme low/high/max models',
+        async (input, expected) => {
+            const driver = new MistralAIDriver({ apiKey: 'test-key' });
+            const complete = vi.fn(async () => ({
+                choices: [{ index: 0, finishReason: 'stop', message: { role: 'assistant' as const, content: 'Done' } }],
+                usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+            }));
+            Object.defineProperty(driver.client.chat, 'complete', { value: complete });
+
+            await driver.requestTextCompletion(
+                { messages: [{ role: 'user', content: 'Hi' }] },
+                { model: 'mistral-5-flash', model_options: { _option_id: 'mistral-text', effort: input } },
+            );
+
+            expect(complete).toHaveBeenCalledWith(expect.objectContaining({ reasoningEffort: expected }));
+        },
+    );
+
     it('continues to read reasoning effort from persisted OpenAI-compatible options', async () => {
         const driver = new MistralAIDriver({ apiKey: 'test-key' });
         const complete = vi.fn(async () => ({

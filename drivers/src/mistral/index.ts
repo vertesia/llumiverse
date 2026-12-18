@@ -450,11 +450,36 @@ function buildMistralRequest(
         promptCacheKey: options.prompt_cache_key,
         n: 1,
         tools: options.tools?.map(toMistralTool),
-        // Mistral serves models with different effort sets (e.g. GLM's low/high/max); the provider validates them.
-        reasoningEffort:
-            typeof modelOptions?.effort === 'string' ? (modelOptions.effort as ReasoningEffort) : undefined,
+        // Mistral serves models with different effort sets (e.g. Mistral 5 and hosted GLM 5 take low/high/max,
+        // rejecting medium/minimal/none/xhigh with HTTP 400); normalize those models cleanly.
+        reasoningEffort: resolveMistralReasoningEffort(options.model, modelOptions?.effort),
         stream,
     } satisfies ChatCompletionRequest;
+}
+
+function resolveMistralReasoningEffort(model: string, effort: unknown): ReasoningEffort | undefined {
+    if (typeof effort !== 'string') return undefined;
+    const normalized = effort.trim().toLowerCase();
+    if (!normalized) return undefined;
+    // Mistral 5 and hosted GLM 5 models on La Plateforme accept only low / high / max (code 3051 on medium/none/minimal/xhigh).
+    if (/(?:^|\/)(?:mistral-5|zai-glm-5)/i.test(model)) {
+        switch (normalized) {
+            case 'none':
+                return undefined;
+            case 'minimal':
+            case 'low':
+            case 'medium':
+                return 'low' as ReasoningEffort;
+            case 'high':
+            case 'xhigh':
+                return 'high' as ReasoningEffort;
+            case 'max':
+                return 'max' as ReasoningEffort;
+            default:
+                return normalized as ReasoningEffort;
+        }
+    }
+    return normalized as ReasoningEffort;
 }
 
 function toMistralTool(tool: ToolDefinition): ChatCompletionRequestTool {
