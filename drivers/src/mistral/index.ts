@@ -358,6 +358,20 @@ async function formatMistralMessages(
         if (segment.role === PromptRole.tool) {
             if (!segment.tool_use_id) throw new Error('Mistral tool response requires tool_use_id');
             messages.push({ role: 'tool', toolCallId: segment.tool_use_id, content });
+        } else if (segment.role === PromptRole.assistant && segment.tool_use?.length) {
+            messages.push({
+                role: 'assistant',
+                content: parts.length === 0 ? '' : content,
+                toolCalls: segment.tool_use.map((tu) => ({
+                    id: tu.id,
+                    type: 'function',
+                    function: {
+                        name: tu.tool_name,
+                        arguments:
+                            typeof tu.tool_input === 'string' ? tu.tool_input : JSON.stringify(tu.tool_input ?? {}),
+                    },
+                })),
+            });
         } else {
             messages.push({ role: segment.role === PromptRole.assistant ? 'assistant' : 'user', content });
         }

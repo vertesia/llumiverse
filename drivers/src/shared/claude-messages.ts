@@ -823,6 +823,29 @@ export async function formatClaudePrompt(
                 contentBlocks.push({ type: 'text', text: segment.content } satisfies TextBlockParam);
             }
             contentBlocks.push(...(await collectFileBlocks(segment, logger)));
+            if (segment.role === PromptRole.assistant && segment.tool_use && segment.tool_use.length > 0) {
+                for (const [idx, tu] of segment.tool_use.entries()) {
+                    let input: Record<string, unknown> = {};
+                    if (typeof tu.tool_input === 'string') {
+                        try {
+                            const parsed = JSON.parse(tu.tool_input);
+                            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                                input = parsed as Record<string, unknown>;
+                            }
+                        } catch {
+                            input = {};
+                        }
+                    } else if (tu.tool_input && typeof tu.tool_input === 'object' && !Array.isArray(tu.tool_input)) {
+                        input = tu.tool_input as Record<string, unknown>;
+                    }
+                    contentBlocks.push({
+                        type: 'tool_use',
+                        id: tu.id || `toolu_${idx}`,
+                        name: tu.tool_name,
+                        input,
+                    });
+                }
+            }
             if (contentBlocks.length === 0) continue;
 
             const messageParam: MessageParam = {
