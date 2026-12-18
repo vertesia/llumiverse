@@ -39,10 +39,10 @@ import type {
     ChatCompletionRequest,
     ChatCompletionRequestMessage,
     ChatCompletionRequestTool,
-    ChatCompletionResponse,
     ContentChunk,
     ReasoningEffort,
     ToolCall,
+    UsageInfo,
 } from '@mistralai/mistralai/models/components';
 import {
     HTTPClientError,
@@ -53,6 +53,7 @@ import {
 import type { MistralAIDriverOptions } from '../driver-options.js';
 import type { OpenAIChatCompletionsPrompt } from '../openai/openai_chat_completions.js';
 import { type CompatibleAPIError, OpenAICompatibleDriverBase } from '../openai/openai_compatible.js';
+import { openAIPromptUsage } from '../openai/usage.js';
 
 export type { MistralAIDriverOptions } from '../driver-options.js';
 
@@ -115,7 +116,7 @@ export class MistralAIDriver extends OpenAICompatibleDriverBase<MistralAIDriverO
         return {
             result,
             tool_use,
-            token_usage: mapMistralUsage(response),
+            token_usage: mapMistralUsage(response.usage),
             finish_reason: tool_use?.length ? 'tool_use' : (choice.finishReason ?? undefined),
             original_response: options.include_original_response ? response : undefined,
             conversation: completed,
@@ -159,13 +160,7 @@ export class MistralAIDriver extends OpenAICompatibleDriverBase<MistralAIDriverO
                         result: projected,
                         tool_use,
                         finish_reason: tool_use?.length ? 'tool_use' : (choice.finishReason ?? undefined),
-                        token_usage: chunk.usage
-                            ? {
-                                  prompt: chunk.usage.promptTokens ?? 0,
-                                  result: chunk.usage.completionTokens ?? 0,
-                                  total: chunk.usage.totalTokens ?? 0,
-                              }
-                            : undefined,
+                        token_usage: mapMistralUsage(chunk.usage),
                     };
                 }
             },
@@ -563,11 +558,16 @@ function safeJsonParse(value: string): JSONObject {
     }
 }
 
-function mapMistralUsage(response: ChatCompletionResponse): ExecutionTokenUsage {
+function mapMistralUsage(usage?: UsageInfo | null): ExecutionTokenUsage | undefined {
+    if (!usage) return undefined;
+    const prompt = usage.promptTokens ?? 0;
+    const rawDetails = (usage as { prompt_tokens_details?: { cached_tokens?: number | null } | null })
+        .prompt_tokens_details;
+    const cachedTokens = usage.promptTokensDetails?.cachedTokens ?? rawDetails?.cached_tokens;
     return {
-        prompt: response.usage.promptTokens ?? 0,
-        result: response.usage.completionTokens ?? 0,
-        total: response.usage.totalTokens ?? 0,
+        ...openAIPromptUsage(prompt, cachedTokens, undefined),
+        result: usage.completionTokens ?? 0,
+        total: usage.totalTokens ?? 0,
     };
 }
 
