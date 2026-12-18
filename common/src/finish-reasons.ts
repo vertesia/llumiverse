@@ -1,6 +1,6 @@
 /**
  * Provider finish reasons that can end a response in the middle of a tool call: a token limit, a refusal
- * (Claude `refusal`), or a content filter (OpenAI `content_filter`, Bedrock `content_filtered` and
+ * (Claude and OpenAI Responses `refusal`), or a content filter (OpenAI `content_filter`, Bedrock `content_filtered` and
  * `guardrail_intervened`). Drivers pass these through unnormalized apart from `length`.
  */
 const CUT_OFF_FINISH_REASONS = new Set([
