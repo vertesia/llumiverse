@@ -201,6 +201,94 @@ describe('MistralAIDriver official SDK transport', () => {
         );
     });
 
+    it('maps promptTokensDetails.cachedTokens into prompt_cached and prompt_new for complete and stream', async () => {
+        const driver = new MistralAIDriver({ apiKey: 'test-key' });
+        const complete = vi.fn(async () => ({
+            choices: [{ index: 0, finishReason: 'stop', message: { role: 'assistant' as const, content: 'Done' } }],
+            usage: {
+                promptTokens: 1000,
+                completionTokens: 50,
+                totalTokens: 1050,
+                promptTokensDetails: { cachedTokens: 800 },
+            },
+        }));
+        Object.defineProperty(driver.client.chat, 'complete', { value: complete });
+
+        const completion = await driver.requestTextCompletion(
+            { messages: [{ role: 'user', content: 'Hello' }] },
+            { model: 'mistral-5-flash' },
+        );
+        expect(completion.token_usage).toEqual({
+            prompt: 1000,
+            prompt_cached: 800,
+            prompt_cache_write: undefined,
+            prompt_new: 200,
+            result: 50,
+            total: 1050,
+        });
+
+        const streamMock = vi.fn(async () => ({
+            async *[Symbol.asyncIterator]() {
+                yield {
+                    data: {
+                        choices: [{ index: 0, delta: { content: 'Done' }, finishReason: 'stop' }],
+                        usage: {
+                            promptTokens: 2000,
+                            completionTokens: 80,
+                            totalTokens: 2080,
+                            promptTokensDetails: { cachedTokens: 1600 },
+                        },
+                    },
+                };
+            },
+        }));
+        Object.defineProperty(driver.client.chat, 'stream', { value: streamMock });
+
+        const stream = await driver.requestTextCompletionStream(
+            { messages: [{ role: 'user', content: 'Hello' }] },
+            { model: 'mistral-5-flash' },
+        );
+        const chunks = [];
+        for await (const chunk of stream) {
+            chunks.push(chunk);
+        }
+        expect(chunks[0]?.token_usage).toEqual({
+            prompt: 2000,
+            prompt_cached: 1600,
+            prompt_cache_write: undefined,
+            prompt_new: 400,
+            result: 80,
+            total: 2080,
+        });
+    });
+
+    it.each([
+        ['none', undefined],
+        ['minimal', 'low'],
+        ['low', 'low'],
+        ['medium', 'low'],
+        ['high', 'high'],
+        ['xhigh', 'high'],
+        ['max', 'max'],
+    ] as const)(
+        'normalizes mistral-5-flash effort %s -> %s for La Plateforme low/high/max models',
+        async (input, expected) => {
+            const driver = new MistralAIDriver({ apiKey: 'test-key' });
+            const complete = vi.fn(async () => ({
+                choices: [{ index: 0, finishReason: 'stop', message: { role: 'assistant' as const, content: 'Done' } }],
+                usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+            }));
+            Object.defineProperty(driver.client.chat, 'complete', { value: complete });
+
+            await driver.requestTextCompletion(
+                { messages: [{ role: 'user', content: 'Hi' }] },
+                { model: 'mistral-5-flash', model_options: { _option_id: 'mistral-text', effort: input } },
+            );
+
+            expect(complete).toHaveBeenCalledWith(expect.objectContaining({ reasoningEffort: expected }));
+        },
+    );
+
     it('continues to read reasoning effort from persisted OpenAI-compatible options', async () => {
         const driver = new MistralAIDriver({ apiKey: 'test-key' });
         const complete = vi.fn(async () => ({
