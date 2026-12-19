@@ -5,6 +5,7 @@ import {
     getGeminiModelVersion,
     getGeminiOmniVersion,
     getOpenAIReasoningEffortLevels,
+    isAmazonErgoModel,
     isClaudeVersionGTE,
     isGeminiLongDecodeModel,
     isGeminiModelVersionGte,
@@ -447,5 +448,25 @@ describe('Qwen model version parsing', () => {
         ['llama-3.3-70b', 3, 0, false],
     ] as const)('%s >= %d.%d is %s', (model, major, minor, expected) => {
         expect(isQwenVersionGte(model, major, minor)).toBe(expected);
+    });
+});
+
+describe('Amazon Ergo detection', () => {
+    it.each([
+        ['amazon.ergo-1.0', true],
+        ['global.amazon.ergo-1.0', true],
+        ['us.amazon.ergo-1.0', true],
+        ['arn:aws:bedrock:us-east-1:123456789012:inference-profile/global.amazon.ergo-1.0', true],
+        ['arn:aws:bedrock:us-east-1::foundation-model/amazon.ergo-1.0', true],
+        ['amazon/ergo-1.0', true],
+        ['amazon/ergo-1.0:tee', true],
+        ['ergo-1.0', true],
+        ['amazon.ergo-2.0', true],
+        ['amazon.nova-pro-v1:0', false],
+        ['ergonomic-7b', false],
+        ['vergo-1.0', false],
+        ['my-ergo-1.0', false],
+    ] as const)('%s -> %s', (model, expected) => {
+        expect(isAmazonErgoModel(model)).toBe(expected);
     });
 });

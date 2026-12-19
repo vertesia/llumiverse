@@ -5,7 +5,7 @@ import {
     parseClaudeVersion,
 } from '../options/version-parsing.js';
 import type { ModelCapabilities, ModelModalities } from '../types.js';
-import { isMistralLargeGte } from './mistral.js';
+import { isMistralGenerationGte, isMistralLargeGte } from './mistral.js';
 
 export type BedrockEndpoint = 'runtime' | 'mantle';
 
@@ -177,6 +177,7 @@ function getModalities(model: string): Pick<BedrockModelKnowledge, 'input' | 'ou
         isFamilyVersionGte(model, 'meta.llama', 4) ||
         includesAny(model, ['mistral.magistral-', 'mistral.ministral-3-', 'mistral.pixtral-']) ||
         isMistralLargeGte(model, 3) ||
+        isMistralGenerationGte(model, 5) ||
         isKimiVersionGte(model, 2, 5) ||
         model.includes('nemotron-nano-12b') ||
         model.includes('qwen3-vl') ||
@@ -274,6 +275,8 @@ function getLimits(model: string): Pick<BedrockModelKnowledge, 'context_window' 
         return { context_window: 196_000, max_output_tokens: 8_192 };
     }
     if (model.includes('minimax.minimax-m2')) return { context_window: 1_000_000, max_output_tokens: 8_192 };
+    // Mistral 5 publishes a 1M-token (1,048,576) context window and 256K (262,144) max output.
+    if (isMistralGenerationGte(model, 5)) return { context_window: 1_048_576, max_output_tokens: 262_144 };
     // Mistral Large 4 publishes a 1M context but no output limit; later generations inherit it.
     // https://docs.mistral.ai/models/mistral-large-4-0
     if (isMistralLargeGte(model, 4)) return { context_window: 1_000_000 };
@@ -397,7 +400,7 @@ function getRuntimeToolSupport(model: string): Pick<ModelCapabilities, 'tool_sup
         // Later Gemma generations inherit the newest verified Bedrock tool behavior.
         toolSupport = true;
         streaming = true;
-    } else if (includesAny(model, ['mistral.mistral-large', 'mistral.pixtral'])) {
+    } else if (includesAny(model, ['mistral.mistral-large', 'mistral.pixtral']) || isMistralGenerationGte(model, 5)) {
         toolSupport = true;
     } else if (model.includes('twelvelabs.pegasus')) {
         // Pegasus runs through InvokeModel with a single prompt and video; its request has no tools field.

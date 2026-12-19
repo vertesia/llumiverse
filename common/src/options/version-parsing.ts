@@ -87,6 +87,14 @@ export function isInklingModel(model: string): boolean {
     return /(?:^|[-_./])inkling(?:[-_.:]|$)/i.test(model);
 }
 
+/** Amazon Ergo models (`amazon.ergo-1.0`, `global.amazon.ergo-1.0`, `amazon/ergo-1.0`, Bedrock inference-profile ARNs). */
+export function isAmazonErgoModel(model: string): boolean {
+    const normalized = model.toLowerCase();
+    return (
+        /(?:^|[/.])amazon[/.]ergo-/.test(normalized) || /(?:^|[/.:])ergo-\d+(?:[.-]\d+)?(?:[-_.:]|$)/.test(normalized)
+    );
+}
+
 /** Kimi versions use a dotted minor (`kimi-k2.5`); a dash introduces a date snapshot (`kimi-k2-0905`). */
 export function isKimiVersionGte(model: string, targetMajor: number, targetMinor: number): boolean {
     const match = model.match(/kimi-k(\d+)(?:\.(\d+))?/);

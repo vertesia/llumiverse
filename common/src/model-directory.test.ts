@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeBedrockModelId } from './capability/bedrock-models.js';
+import { isMistralAdjustableReasoningModel } from './capability/mistral.js';
 import { getModelCapabilities } from './capability.js';
 import { resolveModelProfile } from './model-directory.js';
 import { getOptions } from './options.js';
@@ -315,6 +316,43 @@ describe('central model directory', () => {
         expect(compatibleOptions.options.map((option) => option.name)).not.toContain('safe_prompt');
     });
 
+    it.each(['mistral-5-flash', 'mistral-5-nano', 'mistral-5-0-flash', 'mistral-5-0-nano', 'mistral-6-flash'])(
+        'describes Mistral 5 limits, vision, and low/high/max effort for %s',
+        (model) => {
+            expect(isMistralAdjustableReasoningModel(model)).toBe(true);
+            const profile = resolveModelProfile(model, Providers.mistralai);
+            expect(profile).toMatchObject({
+                family: 'mistral',
+                source_provider: 'mistralai',
+                context_window: 1_048_576,
+                max_output_tokens: 262_144,
+                capabilities: {
+                    input: { text: true, image: true },
+                    output: { text: true },
+                    tool_support: true,
+                    tool_support_streaming: true,
+                },
+                reasoning_effort_levels: ['low', 'high', 'max'],
+            });
+            const options = getOptions(model, Providers.mistralai);
+            expect(options._option_id).toBe('mistral-text');
+            expect(options.options.find((option) => option.name === 'max_tokens')).toMatchObject({ max: 262_144 });
+            expect(options.options.find((option) => option.name === 'effort')).toMatchObject({
+                enum: { low: 'low', high: 'high', max: 'max' },
+            });
+            expect(options.options.map((option) => option.name)).toEqual(
+                expect.arrayContaining(['include_thoughts', 'prompt_mode', 'parallel_tool_calls', 'tool_choice']),
+            );
+        },
+    );
+
+    it('does not treat mistral-7b parameter-size IDs as Mistral 5+', () => {
+        expect(isMistralAdjustableReasoningModel('mistral-7b-instruct-v0:2')).toBe(false);
+        expect(
+            resolveModelProfile('mistral-7b-instruct-v0:2', Providers.mistralai).reasoning_effort_levels,
+        ).toBeUndefined();
+    });
+
     it.each(['mistral-large-4', 'mistral-large-4-0', 'mistral-large-5'])(
         'describes Mistral Large 4+ reasoning and context for %s',
         (model) => {
@@ -436,6 +474,8 @@ describe('central model directory', () => {
         ['x-ai/grok-4.7', ['low', 'medium', 'high', 'xhigh']],
         ['x-ai/grok-4.3:batch', ['none', 'low', 'medium', 'high']],
         ['mistralai/mistral-medium-3-5', ['none', 'high']],
+        ['mistralai/mistral-5-flash', ['low', 'high', 'max']],
+        ['mistralai/mistral-5-nano', ['low', 'high', 'max']],
         ['moonshotai/kimi-k3.1-pro', ['none', 'low', 'high', 'max']],
         ['moonshotai/kimi-k4', ['none', 'low', 'high', 'max']],
         ['moonshotai/kimi-k2.6', undefined],
@@ -829,5 +869,53 @@ describe('Bedrock cross-Region inference profile prefixes', () => {
                 'gpt-5.5',
             );
         }
+    });
+});
+
+describe('Amazon Ergo', () => {
+    it.each([
+        'amazon.ergo-1.0',
+        'global.amazon.ergo-1.0',
+        'us.amazon.ergo-1.0',
+        'arn:aws:bedrock:us-east-1:123456789012:inference-profile/global.amazon.ergo-1.0',
+    ])('classifies Bedrock %s with Ergo limits, tools, and effort levels', (model) => {
+        const profile = resolveModelProfile(model, Providers.bedrock);
+        expect(profile).toMatchObject({
+            family: 'ergo',
+            source_provider: 'amazon',
+            context_window: 1_000_000,
+            max_output_tokens: 131_072,
+            capabilities: {
+                input: { text: true, image: false, video: false, audio: false },
+                output: { text: true },
+                tool_support: true,
+                tool_support_streaming: true,
+            },
+            reasoning_effort_levels: ['low', 'medium', 'high', 'xhigh', 'max'],
+        });
+    });
+
+    it.each(['amazon/ergo-1.0', 'amazon/ergo-1.0:tee'])(
+        'classifies OpenRouter %s as text-only tool-capable Ergo without Bedrock-only effort levels',
+        (model) => {
+            const profile = resolveModelProfile(model, Providers.openrouter);
+            expect(profile).toMatchObject({
+                family: 'ergo',
+                source_provider: 'amazon',
+                context_window: 1_000_000,
+                max_output_tokens: 131_072,
+                capabilities: {
+                    input: { text: true, image: false, video: false, audio: false },
+                    output: { text: true },
+                    tool_support: true,
+                    tool_support_streaming: true,
+                },
+            });
+            expect(profile.reasoning_effort_levels).toBeUndefined();
+        },
+    );
+
+    it.each(['ergonomic-7b', 'vergo-1.0'])('does not take %s for Amazon Ergo', (model) => {
+        expect(resolveModelProfile(model, Providers.openai_compatible).family).not.toBe('ergo');
     });
 });

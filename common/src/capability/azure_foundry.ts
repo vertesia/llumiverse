@@ -1,6 +1,6 @@
 import { isKimiVersionGte, isModelFamilyVersionGTE, isSingleDigitGrokVersionGte } from '../options/version-parsing.js';
 import type { ModelCapabilities, ModelModalities } from '../types.js';
-import { isMistralLargeGte } from './mistral.js';
+import { isMistralGenerationGte, isMistralLargeGte } from './mistral.js';
 
 // Record of Azure Foundry model capabilities keyed by model ID (lowercased)
 // Only include models with specific exceptions that differ from their family patterns
@@ -425,6 +425,8 @@ const FOUNDRY_PARTNER_RULES: FoundryPartnerRule[] = [
         tools: true,
         image: (model) => model.startsWith('grok-4.1-fast') || isSingleDigitGrokVersionGte(model, 4, 6),
     },
+    // Mistral 5 models take text and images and call tools.
+    { matches: (model) => isMistralGenerationGte(model, 5), tools: true, image: true },
     // Mistral Large calls tools; Large 3 and later also take images. Mistral Small and Ministral call tools.
     {
         matches: (model) => model.startsWith('mistral-large'),

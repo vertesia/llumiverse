@@ -19,6 +19,7 @@ import {
     getGrokReasoningEffortLevels,
     getOpenAIReasoningEffortLevels,
     hasGeminiSamplingRestriction,
+    isAmazonErgoModel,
     isClaudeVersionGTE,
     isDeepSeekVersionGte,
     isGeminiModelVersionGte,
@@ -151,6 +152,7 @@ function inferFamily(model: string): { family: string; source_provider?: string 
     if (normalized.includes('gpt') || /^o\d+(?:[-_.]|$)/.test(normalized)) {
         return { family: 'gpt', source_provider: 'openai' };
     }
+    if (isAmazonErgoModel(normalized)) return { family: 'ergo', source_provider: 'amazon' };
     if (normalized.includes('grok')) return { family: 'grok', source_provider: 'xai' };
     if (normalized.includes('nemotron')) return { family: 'nemotron', source_provider: 'nvidia' };
     if (
@@ -426,6 +428,15 @@ function getCanonicalCapabilities(model: string, family: string): ModelCapabilit
                 tool_support_streaming: true,
             };
         }
+        case 'ergo':
+            // Amazon Ergo is a text-only agentic reasoning model with tool calling.
+            // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html
+            return {
+                input: { text: true, image: false, video: false, audio: false },
+                output: { text: true },
+                tool_support: true,
+                tool_support_streaming: true,
+            };
         case 'mistral':
             return getMistralModelKnowledge(model).capabilities;
         default:
@@ -476,7 +487,11 @@ function getCanonicalLimits(
         return {};
     }
     if (family === 'mistral') {
-        return { context_window: getMistralModelKnowledge(sourceModel).context_window };
+        const { context_window, max_output_tokens } = getMistralModelKnowledge(sourceModel);
+        return {
+            context_window,
+            ...(max_output_tokens !== undefined && { max_output_tokens }),
+        };
     }
     return {
         context_window: getContextWindowSize(sourceModel),

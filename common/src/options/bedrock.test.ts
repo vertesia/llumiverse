@@ -494,6 +494,7 @@ describe('Bedrock service tier options', () => {
         ['deepseek.v3-v1:0', ['default']],
         ['deepseek.v3.2', ['default', 'flex', 'priority']],
         ['global.amazon.ergo-1.0', ['default', 'flex']],
+        ['arn:aws:bedrock:us-east-1:123456789012:inference-profile/global.amazon.ergo-1.0', ['default', 'flex']],
         ['us.amazon.ergo-2.0', ['default', 'flex']],
         ['google.gemma-2-9b-it', ['default']],
         ['google.gemma-3-4b-it', ['default', 'flex', 'priority']],
@@ -562,8 +563,10 @@ describe('Bedrock open-weight model cards', () => {
         ['global.xai.grok-4.7', 500_000, undefined],
         ['xai.grok-4.3', 1_000_000, undefined],
         ['mistral.mistral-large-4-0', 1_000_000, undefined],
+        ['mistral.mistral-5-flash', 1_048_576, 262_144],
         ['global.amazon.ergo-1.0', 1_000_000, 131_072],
         ['us.amazon.ergo-1.0', 1_000_000, 131_072],
+        ['arn:aws:bedrock:us-east-1:123456789012:inference-profile/global.amazon.ergo-1.0', 1_000_000, 131_072],
         ['amazon.ergo-1.5', 1_000_000, 131_072],
     ])('resolves documented limits for %s', (model, context_window, max_output_tokens) => {
         const knowledge = getBedrockModelKnowledge(model);
@@ -617,27 +620,32 @@ describe('Bedrock open-weight model cards', () => {
         });
     });
 
-    it.each(['global.amazon.ergo-1.0', 'us.amazon.ergo-1.0', 'amazon.ergo-2.0'])(
-        'describes Ergo as a text-only tool-calling model for %s',
-        (model) => {
-            expect(resolveModelProfile(model, Providers.bedrock).capabilities).toMatchObject({
-                input: { text: true, image: false, video: false, audio: false },
-                output: { text: true, image: false },
-                tool_support: true,
-                tool_support_streaming: true,
-            });
-            expect(resolveModelProfile(model, Providers.bedrock).reasoning_effort_levels).toEqual([
-                'low',
-                'medium',
-                'high',
-                'xhigh',
-                'max',
-            ]);
-        },
-    );
+    it.each([
+        'global.amazon.ergo-1.0',
+        'us.amazon.ergo-1.0',
+        'arn:aws:bedrock:us-east-1:123456789012:inference-profile/global.amazon.ergo-1.0',
+        'amazon.ergo-2.0',
+    ])('describes Ergo as a text-only tool-calling model for %s', (model) => {
+        expect(resolveModelProfile(model, Providers.bedrock).capabilities).toMatchObject({
+            input: { text: true, image: false, video: false, audio: false },
+            output: { text: true, image: false },
+            tool_support: true,
+            tool_support_streaming: true,
+        });
+        expect(resolveModelProfile(model, Providers.bedrock).reasoning_effort_levels).toEqual([
+            'low',
+            'medium',
+            'high',
+            'xhigh',
+            'max',
+        ]);
+    });
 
-    it('exposes Ergo effort without none, a default or the sampling controls it rejects', () => {
-        const options = getOptions('global.amazon.ergo-1.0', Providers.bedrock);
+    it.each([
+        'global.amazon.ergo-1.0',
+        'arn:aws:bedrock:us-east-1:123456789012:inference-profile/global.amazon.ergo-1.0',
+    ])('exposes Ergo effort without none, a default or the sampling controls it rejects for %s', (model) => {
+        const options = getOptions(model, Providers.bedrock);
         const names = options.options.map((item) => item.name);
         expect(options._option_id).toBe('bedrock-converse');
         expect(names).toEqual(['max_tokens', 'service_tier', 'effort']);

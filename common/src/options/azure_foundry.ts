@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { isMistralGenerationGte } from '../capability/mistral.js';
 import { resolveModelProfile } from '../model-directory.js';
 import type { AzureFoundryChatOptionsSchema } from '../schemas/model-options.js';
 import {
@@ -97,6 +98,9 @@ export function getMaxTokensLimitAzureFoundry(model: string): number | undefined
     }
     // Mistral models
     if (modelLower.includes('mistral')) {
+        if (isMistralGenerationGte(modelLower, 5)) {
+            return 262_144;
+        }
         if (modelLower.includes('large')) {
             return 4096;
         }
