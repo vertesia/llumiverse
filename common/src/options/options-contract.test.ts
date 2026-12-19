@@ -39,6 +39,7 @@ const routes: Record<Providers, readonly (readonly [string, ModelOptions['_optio
     ],
     bedrock: [
         ['amazon.nova-pro-v1:0', 'bedrock-nova'],
+        ['global.amazon.ergo-1.0', 'bedrock-converse'],
         ['amazon.titan-text-premier-v1:0', 'bedrock-converse'],
         ['mistral.mixtral-8x7b-instruct-v0:1', 'bedrock-mistral'],
         ['mistral.mistral-large-2407-v1:0', 'bedrock-converse'],
@@ -74,7 +75,10 @@ const routes: Record<Providers, readonly (readonly [string, ModelOptions['_optio
         ['qwen4-instruct-maas', 'openai-text'],
     ],
     togetherai: [['meta-llama/Llama-4-Maverick', 'openai-text']],
-    mistralai: [['mistral-small-latest', 'mistral-text']],
+    mistralai: [
+        ['mistral-small-latest', 'mistral-text'],
+        ['mistral-5-flash', 'mistral-text'],
+    ],
     groq: [
         ['deepseek-r1-distill-llama-70b', 'groq-deepseek-thinking'],
         ['llama-3.3-70b-versatile', 'text-fallback'],

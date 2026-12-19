@@ -1,6 +1,7 @@
 import { getMistralModelKnowledge } from '../capability/mistral.js';
 import { getGeminiModelLimits } from './gemini-limits.js';
 import {
+    isAmazonErgoModel,
     isDeepSeekVersionGte,
     isInklingModel,
     isKimiVersionGte,
@@ -73,10 +74,12 @@ export function getMaxOutputTokens(model: string): number | undefined {
     if (model.includes('gpt-3.5')) return 4_096;
     // Grok
     if (isModelFamilyVersionGTE(model, 'grok-', 4, 3)) return 131_072;
+    // Amazon Ergo (https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html)
+    if (isAmazonErgoModel(model)) return 131_072;
     // Amazon Nova
     if (model.includes('nova')) return 10_000;
     // Mistral
-    if (model.includes('mistral')) return 8_192;
+    if (model.includes('mistral')) return getMistralModelKnowledge(model).max_output_tokens ?? 8_192;
     // DeepSeek
     if (model.includes('deepseek-r1-0528')) return 32_768;
     // DeepSeek V4 moved to a 1M context with up to 384K output. https://api-docs.deepseek.com/quick_start/pricing
@@ -152,6 +155,8 @@ export function getContextWindowSize(model: string): number | undefined {
     if (isModelFamilyVersionGTE(model, 'grok-', 4, 3)) return 1_000_000;
     if (model.includes('grok-4.1') || model.includes('grok-4-1')) return 256_000;
     if (model.includes('grok')) return 131_072;
+    // Amazon Ergo (https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html)
+    if (isAmazonErgoModel(model)) return 1_000_000;
     // Amazon Nova
     if (model.includes('nova')) return 300_000;
     // Mistral

@@ -3,6 +3,7 @@ import type { ModelCapabilities } from '../types.js';
 export interface MistralModelKnowledge {
     capabilities: ModelCapabilities;
     context_window?: number;
+    max_output_tokens?: number;
     reasoning_effort_levels?: readonly string[];
 }
 
@@ -44,15 +45,32 @@ export function isMistralLargeGte(model: string, targetGeneration: number): bool
     return generation !== undefined && Number(generation) >= targetGeneration;
 }
 
+/**
+ * Mistral 5+ generation-first models (`mistral-5-flash`, `mistral-5-nano`, `mistral-5-0-flash`, ...).
+ * Matches single- or two-digit semantic generations while rejecting parameter-size IDs such as `mistral-7b`.
+ */
+export function isMistralGenerationGte(model: string, targetGeneration: number): boolean {
+    const generation = model.toLowerCase().match(/(?:^|[^a-z0-9])mistral-(\d{1,2})(?:[-_.:]|$)/)?.[1];
+    return generation !== undefined && Number(generation) >= targetGeneration;
+}
+
+function getMistralReasoningEffortLevels(model: string): readonly string[] | undefined {
+    // Mistral 5 always reasons and accepts low / high / max (default high).
+    // https://docs.mistral.ai/models/mistral-5-flash
+    if (isMistralGenerationGte(model, 5)) return ['low', 'high', 'max'];
+    if (isMistralSmall4OrLater(model) || isMistralMedium35OrLater(model) || isMistralLargeGte(model, 4)) {
+        return ['none', 'high'];
+    }
+    return undefined;
+}
+
 export function isMistralAdjustableReasoningModel(model: string): boolean {
-    const normalized = model.toLowerCase();
-    return (
-        isMistralSmall4OrLater(normalized) || isMistralMedium35OrLater(normalized) || isMistralLargeGte(normalized, 4)
-    );
+    return getMistralReasoningEffortLevels(model.toLowerCase()) !== undefined;
 }
 
 function hasMistralVision(model: string): boolean {
     return (
+        isMistralGenerationGte(model, 5) ||
         model.includes('pixtral') ||
         model.includes('mistral-small-latest') ||
         datedVersionGte(model, 'mistral-small-', 2503) ||
@@ -68,6 +86,10 @@ function hasMistralVision(model: string): boolean {
 }
 
 function getMistralContextWindow(model: string): number | undefined {
+    // Mistral 5 Flash and Nano publish a 1M-token (1,048,576) context window and 256K (262,144) max output.
+    // https://docs.mistral.ai/models/mistral-5-flash
+    // https://docs.mistral.ai/models/mistral-5-nano
+    if (isMistralGenerationGte(model, 5)) return 1_048_576;
     // https://docs.mistral.ai/models/mistral-large-4-0
     if (isMistralLargeGte(model, 4)) return 1_000_000;
     if (model.includes('voxtral-small') || model.includes('voxtral-mini')) return 32_000;
@@ -103,6 +125,11 @@ function getMistralContextWindow(model: string): number | undefined {
     if (/mistral-(?:small|medium|large)-24\d{2}/.test(model) || model.includes('open-mistral-7b')) {
         return 32_000;
     }
+    return undefined;
+}
+
+function getMistralMaxOutputTokens(model: string): number | undefined {
+    if (isMistralGenerationGte(model, 5)) return 262_144;
     return undefined;
 }
 
@@ -149,7 +176,8 @@ export function getMistralModelKnowledge(model: string): MistralModelKnowledge {
         };
     }
 
-    const adjustableReasoning = isMistralAdjustableReasoningModel(normalized);
+    const reasoningEffortLevels = getMistralReasoningEffortLevels(normalized);
+    const maxOutputTokens = getMistralMaxOutputTokens(normalized);
     const voxtralMini = normalized.includes('voxtral-mini');
     return {
         capabilities: {
@@ -163,6 +191,7 @@ export function getMistralModelKnowledge(model: string): MistralModelKnowledge {
             tool_support_streaming: !voxtralMini,
         },
         context_window: getMistralContextWindow(normalized),
-        ...(adjustableReasoning && { reasoning_effort_levels: ['none', 'high'] }),
+        ...(maxOutputTokens !== undefined && { max_output_tokens: maxOutputTokens }),
+        ...(reasoningEffortLevels && { reasoning_effort_levels: reasoningEffortLevels }),
     };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getContextWindowSize, getMaxOutputTokens } from './context-windows.js';
+import { getContextWindowSize, getMaxInputTokens, getMaxOutputTokens } from './context-windows.js';
 
 describe('Claude context window limits', () => {
     it.each([
@@ -83,6 +83,51 @@ describe('open-model context window limits', () => {
         expect(getContextWindowSize('voxtral-small-2507')).toBe(32_000);
         expect(getContextWindowSize('labs-leanstral-1-5')).toBe(256_000);
         expect(getContextWindowSize('future-provider/new-capability-v1')).toBeUndefined();
+    });
+
+    it.each([
+        'mistral-5-flash',
+        'mistral-5-nano',
+        'mistral-5-0-flash',
+        'mistral-5-0-nano',
+        'mistralai/mistral-5-flash',
+        'mistralai/mistral-5-nano:batch',
+        'mistral.mistral-5-flash',
+        'MISTRAL-5-FLASH',
+        'mistral-6-flash',
+    ])('uses published Mistral 5 limits for %s', (model) => {
+        expect(getContextWindowSize(model)).toBe(1_048_576);
+        expect(getMaxOutputTokens(model)).toBe(262_144);
+        expect(getMaxInputTokens(model)).toBe(1_048_576 - 262_144);
+    });
+
+    it('keeps legacy Mistral parameter-size and dated models off Mistral 5 limits', () => {
+        expect(getMaxOutputTokens('mistral-7b-instruct-v0:2')).toBe(8_192);
+        expect(getContextWindowSize('mistral-7b-instruct-v0:2')).toBeUndefined();
+        expect(getMaxOutputTokens('open-mistral-7b')).toBe(8_192);
+        expect(getContextWindowSize('open-mistral-7b')).toBe(32_000);
+        expect(getMaxOutputTokens('mistral-large-2411')).toBe(8_192);
+        expect(getContextWindowSize('mistral-large-2411')).toBe(256_000);
+    });
+
+    it.each([
+        'amazon.ergo-1.0',
+        'global.amazon.ergo-1.0',
+        'us.amazon.ergo-1.0',
+        'eu.amazon.ergo-1.0',
+        'arn:aws:bedrock:us-east-1:123456789012:inference-profile/global.amazon.ergo-1.0',
+        'arn:aws:bedrock:us-east-1::foundation-model/amazon.ergo-1.0',
+        'amazon.ergo-2.0',
+        'amazon/ergo-1.0',
+        'amazon/ergo-1.0:tee',
+    ])('uses published Amazon Ergo limits for %s', (model) => {
+        expect(getContextWindowSize(model)).toBe(1_000_000);
+        expect(getMaxOutputTokens(model)).toBe(131_072);
+        expect(getMaxInputTokens(model)).toBe(1_000_000 - 131_072);
+    });
+
+    it.each(['ergonomic-7b', 'vergo-1.0'])('does not apply Amazon Ergo limits to %s', (model) => {
+        expect(getContextWindowSize(model)).toBeUndefined();
     });
 });
 
