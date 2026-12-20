@@ -175,6 +175,41 @@ describe('mapResponseStream function call arguments', () => {
         ]);
     });
 
+    it('returns each call once when the endpoint sends no ids', async () => {
+        const noIds = (name: string, args: string) => ({ type: 'function_call', name, arguments: args });
+        const calls = await streamedCalls([
+            { type: 'response.output_item.added', output_index: 0, item: noIds('search', '') },
+            { type: 'response.function_call_arguments.delta', output_index: 0, delta: '{"q":"x"}' },
+            { type: 'response.output_item.done', output_index: 0, item: noIds('search', '{"q":"x"}') },
+            { type: 'response.output_item.added', output_index: 1, item: noIds('fetch', '') },
+            { type: 'response.output_item.done', output_index: 1, item: noIds('fetch', '{"id":"a1"}') },
+            completed([noIds('search', '{"q":"x"}'), noIds('fetch', '{"id":"a1"}')]),
+        ]);
+
+        expect(calls).toEqual({
+            tool_0: { name: 'search', input: '{"q":"x"}' },
+            tool_1: { name: 'fetch', input: '{"id":"a1"}' },
+        });
+    });
+
+    it('returns a call once when only some of its events carry its ids', async () => {
+        const noIds = { type: 'function_call', name: 'search', arguments: '{"q":"x"}' };
+        const withIds = functionCall(0, 'search', '{"q":"x"}');
+        const expected = { tool_0: { name: 'search', input: '{"q":"x"}' } };
+
+        for (const [first, last] of [
+            [noIds, withIds],
+            [withIds, noIds],
+        ]) {
+            const calls = await streamedCalls([
+                { type: 'response.output_item.added', output_index: 0, item: { ...first, arguments: '' } },
+                { type: 'response.output_item.done', output_index: 0, item: last },
+                completed([withIds]),
+            ]);
+            expect(calls).toEqual(expected);
+        }
+    });
+
     it('leaves a cut-off call without arguments when the response stopped inside it', async () => {
         const inputs: Record<string, string> = {};
         const stream = mapResponseStream(

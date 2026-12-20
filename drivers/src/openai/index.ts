@@ -1489,6 +1489,7 @@ export function mapResponseStream(
     };
     type StreamedCall = { syntheticId: string; callId: string; name: string };
     const toolCallMetadata = new Map<string, StreamedCall>();
+    const callsByIndex = new Map<number, { call: StreamedCall; hasProviderId: boolean }>();
     const syntheticIds = new Set<string>();
     // Synthetic ids of the calls whose arguments were already yielded, from deltas or a completed event.
     const callsWithArguments = new Set<string>();
@@ -1497,14 +1498,18 @@ export function mapResponseStream(
     /**
      * The streamed call that `item` belongs to, registered on first sight. Calls are matched by the provider's ids, not
      * by output index: some Responses-compatible endpoints number the output of the terminal response differently from
-     * their stream events, and one call seen under two indexes would reach the caller twice with the same id.
+     * their stream events, and one call seen under two indexes would reach the caller twice with the same id. The index
+     * decides only when there are no ids to compare, because an endpoint may leave them out of some or all events.
      */
     const streamedCall = (item: OpenAI.Responses.ResponseFunctionToolCall, outputIndex: number): StreamedCall => {
+        const hasProviderId = Boolean(item.call_id || item.id);
+        const atIndex = callsByIndex.get(outputIndex);
         const byItemId = item.id ? toolCallMetadata.get(item.id) : undefined;
         // An item id also identifies the call, unless that entry already carries another call's `call_id`.
         const known =
             (item.call_id ? toolCallMetadata.get(item.call_id) : undefined) ??
-            (!item.call_id || byItemId?.callId === item.id ? byItemId : undefined);
+            (!item.call_id || byItemId?.callId === item.id ? byItemId : undefined) ??
+            (!hasProviderId || !atIndex?.hasProviderId ? atIndex?.call : undefined);
         let syntheticId = known?.syntheticId ?? `tool_${outputIndex}`;
         if (!known && syntheticIds.has(syntheticId)) {
             syntheticId = `${syntheticId}_${item.call_id ?? item.id ?? syntheticIds.size}`;
@@ -1517,6 +1522,10 @@ export function mapResponseStream(
         };
         if (item.id) toolCallMetadata.set(item.id, call);
         if (item.call_id) toolCallMetadata.set(item.call_id, call);
+        callsByIndex.set(outputIndex, {
+            call,
+            hasProviderId: hasProviderId || (known !== undefined && known === atIndex?.call && atIndex.hasProviderId),
+        });
         return call;
     };
 
