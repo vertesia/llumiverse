@@ -1487,19 +1487,45 @@ export function mapResponseStream(
             });
         }
     };
-    const toolCallMetadata = new Map<string, { syntheticId: string; callId?: string; name?: string }>();
+    type StreamedCall = { syntheticId: string; callId: string; name: string };
+    const toolCallMetadata = new Map<string, StreamedCall>();
+    const syntheticIds = new Set<string>();
     // Synthetic ids of the calls whose arguments were already yielded, from deltas or a completed event.
     const callsWithArguments = new Set<string>();
     let finalResponse: OpenAI.Responses.Response | undefined;
+
+    /**
+     * The streamed call that `item` belongs to, registered on first sight. Calls are matched by the provider's ids, not
+     * by output index: some Responses-compatible endpoints number the output of the terminal response differently from
+     * their stream events, and one call seen under two indexes would reach the caller twice with the same id.
+     */
+    const streamedCall = (item: OpenAI.Responses.ResponseFunctionToolCall, outputIndex: number): StreamedCall => {
+        const byItemId = item.id ? toolCallMetadata.get(item.id) : undefined;
+        // An item id also identifies the call, unless that entry already carries another call's `call_id`.
+        const known =
+            (item.call_id ? toolCallMetadata.get(item.call_id) : undefined) ??
+            (!item.call_id || byItemId?.callId === item.id ? byItemId : undefined);
+        let syntheticId = known?.syntheticId ?? `tool_${outputIndex}`;
+        if (!known && syntheticIds.has(syntheticId)) {
+            syntheticId = `${syntheticId}_${item.call_id ?? item.id ?? syntheticIds.size}`;
+        }
+        syntheticIds.add(syntheticId);
+        const call: StreamedCall = {
+            syntheticId,
+            callId: item.call_id ?? known?.callId ?? item.id ?? syntheticId,
+            name: item.name || (known?.name ?? ''),
+        };
+        if (item.id) toolCallMetadata.set(item.id, call);
+        if (item.call_id) toolCallMetadata.set(item.call_id, call);
+        return call;
+    };
 
     /**
      * The arguments of a completed call, unless they were already yielded for that call. Only a complete JSON object is
      * taken: a response cut off inside its last call must still leave that call without arguments, so it is dropped.
      */
     const completedCallArguments = (
-        syntheticId: string,
-        callId: string,
-        name: string,
+        { syntheticId, callId, name }: StreamedCall,
         args: string | undefined,
     ): (ToolUse<unknown> & { _actual_id?: string }) | undefined => {
         if (!args || callsWithArguments.has(syntheticId) || !isJSONObjectText(args)) return undefined;
@@ -1518,15 +1544,7 @@ export function mapResponseStream(
                     responseId = event.response.id;
                 }
                 if (event.type === 'response.output_item.added' && event.item.type === 'function_call') {
-                    const syntheticId = `tool_${event.output_index}`;
-                    const callId = event.item.call_id ?? event.item.id;
-                    const metadata = { syntheticId, callId, name: event.item.name };
-                    if (event.item.id) {
-                        toolCallMetadata.set(event.item.id, metadata);
-                    }
-                    if (event.item.call_id) {
-                        toolCallMetadata.set(event.item.call_id, metadata);
-                    }
+                    const { syntheticId, callId } = streamedCall(event.item, event.output_index);
                     const toolUse: ToolUse<unknown> & { _actual_id?: string } = {
                         id: syntheticId,
                         _actual_id: callId,
@@ -1558,22 +1576,16 @@ export function mapResponseStream(
                     // Some Responses-compatible endpoints send a call's arguments only in its completed events,
                     // without deltas. Without this, every such call would reach the caller with empty input.
                     const metadata = toolCallMetadata.get(event.item_id);
-                    const syntheticId = metadata?.syntheticId ?? `tool_${event.output_index}`;
                     const toolUse = completedCallArguments(
-                        syntheticId,
-                        metadata?.callId ?? event.item_id,
-                        metadata?.name ?? '',
+                        metadata ?? { syntheticId: `tool_${event.output_index}`, callId: event.item_id, name: '' },
                         event.arguments,
                     );
                     if (toolUse) {
                         yield { result: [], tool_use: [toolUse] } satisfies CompletionChunkObject;
                     }
                 } else if (event.type === 'response.output_item.done' && event.item.type === 'function_call') {
-                    const syntheticId = `tool_${event.output_index}`;
                     const toolUse = completedCallArguments(
-                        syntheticId,
-                        event.item.call_id ?? event.item.id ?? syntheticId,
-                        event.item.name,
+                        streamedCall(event.item, event.output_index),
                         event.item.arguments,
                     );
                     if (toolUse) {
@@ -1635,12 +1647,7 @@ export function mapResponseStream(
                     }
                     const missedArguments = event.response.output.flatMap((item, index) => {
                         if (item.type !== 'function_call') return [];
-                        const toolUse = completedCallArguments(
-                            `tool_${index}`,
-                            item.call_id ?? item.id ?? `tool_${index}`,
-                            item.name,
-                            item.arguments,
-                        );
+                        const toolUse = completedCallArguments(streamedCall(item, index), item.arguments);
                         return toolUse ? [toolUse] : [];
                     });
                     if (missedArguments.length > 0) {

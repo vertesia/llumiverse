@@ -123,6 +123,58 @@ describe('mapResponseStream function call arguments', () => {
         expect(tools.at(-1)).toMatchObject({ id: 'tool_0', _actual_id: 'call_0', tool_input: '{"q":"x"}' });
     });
 
+    it('returns each call once when the terminal response numbers its output differently from the stream', async () => {
+        // The stream counts a leading message as output 0; the terminal response leaves it out.
+        const first = functionCall(1, 'search', '{"q":"x"}');
+        const second = functionCall(2, 'fetch', '{"id":"a1"}');
+        const calls = await streamedCalls([
+            added(1, 'search'),
+            { type: 'response.function_call_arguments.delta', item_id: 'fc_1', output_index: 1, delta: '{"q":"x"}' },
+            added(2, 'fetch'),
+            { type: 'response.function_call_arguments.delta', item_id: 'fc_2', output_index: 2, delta: '{"id":"a1"}' },
+            completed([first, second]),
+        ]);
+
+        expect(calls).toEqual({
+            tool_1: { name: 'search', input: '{"q":"x"}' },
+            tool_2: { name: 'fetch', input: '{"id":"a1"}' },
+        });
+    });
+
+    it('fills each call from a terminal response numbered differently, when no delta arrived', async () => {
+        const calls = await streamedCalls([
+            added(1, 'search'),
+            added(2, 'fetch'),
+            completed([functionCall(1, 'search', '{"q":"x"}'), functionCall(2, 'fetch', '{"id":"a1"}')]),
+        ]);
+
+        expect(calls).toEqual({
+            tool_1: { name: 'search', input: '{"q":"x"}' },
+            tool_2: { name: 'fetch', input: '{"id":"a1"}' },
+        });
+    });
+
+    it('keeps parallel calls apart when the endpoint gives them the same output index', async () => {
+        const tools: (ToolUse<unknown> & { _actual_id?: string })[] = [];
+        const at0 = (event: unknown) => ({ ...(event as object), output_index: 0 });
+        for await (const chunk of mapResponseStream(
+            events([
+                at0(added(0, 'search')),
+                at0(added(1, 'fetch')),
+                completed([functionCall(0, 'search', '{"q":"x"}'), functionCall(1, 'fetch', '{"id":"a1"}')]),
+            ]),
+        )) {
+            tools.push(...((chunk as CompletionChunkObject).tool_use ?? []));
+        }
+
+        const inputs = tools.filter((tool) => tool.tool_input);
+        expect(new Set(inputs.map((tool) => tool.id)).size).toBe(2);
+        expect(inputs.map((tool) => [tool._actual_id, tool.tool_input])).toEqual([
+            ['call_0', '{"q":"x"}'],
+            ['call_1', '{"id":"a1"}'],
+        ]);
+    });
+
     it('leaves a cut-off call without arguments when the response stopped inside it', async () => {
         const inputs: Record<string, string> = {};
         const stream = mapResponseStream(
