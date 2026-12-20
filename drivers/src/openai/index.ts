@@ -1608,7 +1608,7 @@ export function mapResponseStream(
                         event.item.name,
                         event.item.arguments,
                     );
-                    if (announcedCalls.has(syntheticId) || callsWithArguments.has(syntheticId)) {
+                    if (announcedCalls.has(syntheticId) || toolUse) {
                         rememberSyntheticId(event.item, event.output_index);
                     }
                     if (toolUse) {

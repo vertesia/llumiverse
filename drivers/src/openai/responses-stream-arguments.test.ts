@@ -224,6 +224,21 @@ describe('mapResponseStream function call arguments', () => {
             expect(calls).toEqual({ tool_1: { name: 'search', input: '{"q":"x"}' } });
         });
 
+        it('goes by position when arguments arrived for a call that was never announced', async () => {
+            // Those arguments reached the caller without a name, so the terminal response still has to supply the call.
+            const calls = await streamedCalls([
+                {
+                    type: 'response.function_call_arguments.done',
+                    item_id: 'fc_0',
+                    output_index: 0,
+                    arguments: '{"q":"x"}',
+                },
+                { type: 'response.output_item.done', output_index: 0, item: functionCall(0, 'search', '{"q":"x"}') },
+                completed([{ type: 'message', content: [] }, functionCall(0, 'search', '{"q":"x"}')]),
+            ]);
+            expect(calls.tool_1).toEqual({ name: 'search', input: '{"q":"x"}' });
+        });
+
         it('goes by position when two calls were streamed at the same index', async () => {
             const calls = await streamedCalls([
                 added(0, 'search'),
