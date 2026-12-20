@@ -239,6 +239,19 @@ describe('mapResponseStream function call arguments', () => {
             expect(calls.tool_1).toEqual({ name: 'search', input: '{"q":"x"}' });
         });
 
+        it('goes by position when the call id and the item id lead to different calls', async () => {
+            const calls = await streamedCalls([
+                { ...(added(0, 'search') as object), item: { ...functionCall(0, 'search', ''), call_id: 'call_1' } },
+                { ...(added(1, 'fetch') as object), item: { ...functionCall(1, 'fetch', ''), call_id: 'call_0' } },
+                { type: 'response.output_item.done', output_index: 1, item: functionCall(1, 'fetch', '{"id":"a1"}') },
+                completed([functionCall(0, 'search', '{"q":"x"}'), functionCall(1, 'fetch', '{"id":"a1"}')]),
+            ]);
+            expect(calls).toEqual({
+                tool_0: { name: 'search', input: '{"q":"x"}' },
+                tool_1: { name: 'fetch', input: '{"id":"a1"}' },
+            });
+        });
+
         it('goes by position when two calls were streamed at the same index', async () => {
             const calls = await streamedCalls([
                 added(0, 'search'),
