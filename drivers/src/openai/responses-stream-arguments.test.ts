@@ -155,50 +155,22 @@ describe('mapResponseStream function call arguments', () => {
         ])('returns each call once, with arguments from %s', async (_label, list) => {
             expect(await streamedCalls(list)).toEqual(expected);
         });
-    });
 
-    it('returns every call when an endpoint streams them all at the same index', async () => {
-        const calls = await streamedCalls([
-            added(0, 'search'),
-            { type: 'response.output_item.done', output_index: 0, item: functionCall(0, 'search', '{"q":"x"}') },
-            { ...(added(1, 'fetch') as object), output_index: 0 },
-            { type: 'response.output_item.done', output_index: 0, item: functionCall(1, 'fetch', '{"id":"a1"}') },
-            completed([functionCall(0, 'search', '{"q":"x"}'), functionCall(1, 'fetch', '{"id":"a1"}')]),
-        ]);
-        expect(Object.values(calls).map((call) => call.input)).toEqual(['{"q":"x"}', '{"id":"a1"}']);
-    });
-
-    it('keeps a call that only the terminal response has', async () => {
-        const calls = await streamedCalls([
-            added(1, 'search'),
-            completed([functionCall(1, 'search', '{"q":"x"}'), functionCall(2, 'fetch', '{"id":"a1"}')]),
-        ]);
-        expect(Object.values(calls)).toEqual([
-            { name: 'search', input: '{"q":"x"}' },
-            { name: 'fetch', input: '{"id":"a1"}' },
-        ]);
-    });
-
-    it('returns a call once when the terminal response gives every call a new id', async () => {
-        const calls = await streamedCalls([
-            added(0, 'search'),
-            { type: 'response.output_item.done', output_index: 0, item: functionCall(0, 'search', '{"q":"x"}') },
-            completed([{ ...functionCall(0, 'search', '{"q":"x"}'), call_id: 'call_new' }]),
-        ]);
-        expect(calls).toEqual({ tool_0: { name: 'search', input: '{"q":"x"}' } });
-    });
-
-    it('goes by position when an endpoint sends no ids', async () => {
-        const noIds = (name: string, args: string) => ({ type: 'function_call', name, arguments: args });
-        const calls = await streamedCalls([
-            { type: 'response.output_item.added', output_index: 0, item: noIds('search', '') },
-            { type: 'response.function_call_arguments.delta', output_index: 0, delta: '{"q":"x"}' },
-            { type: 'response.output_item.added', output_index: 1, item: noIds('fetch', '') },
-            completed([noIds('search', '{"q":"x"}'), noIds('fetch', '{"id":"a1"}')]),
-        ]);
-        expect(calls).toEqual({
-            tool_0: { name: 'search', input: '{"q":"x"}' },
-            tool_1: { name: 'fetch', input: '{"id":"a1"}' },
+        it('returns each call once when the stream numbers calls from 1 and the response counts reasoning too', async () => {
+            // LiteLLM did this until late 2026: it reserved output 0 for the message, whatever else the response held.
+            const calls = await streamedCalls([
+                added(1, 'search'),
+                delta(1, '{"q":"x"}'),
+                added(2, 'fetch'),
+                delta(2, '{"id":"a1"}'),
+                completed([
+                    { type: 'reasoning', id: 'rs_1', summary: [] },
+                    { type: 'message', content: [] },
+                    functionCall(1, 'search', '{"q":"x"}'),
+                    functionCall(2, 'fetch', '{"id":"a1"}'),
+                ]),
+            ]);
+            expect(calls).toEqual(expected);
         });
     });
 

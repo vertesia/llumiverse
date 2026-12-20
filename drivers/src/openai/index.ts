@@ -1523,10 +1523,7 @@ export function mapResponseStream(
                 if (event.type === 'response.output_item.added' && event.item.type === 'function_call') {
                     const syntheticId = `tool_${event.output_index}`;
                     const callId = event.item.call_id ?? event.item.id;
-                    // Some endpoints announce every call at the same index; only the first one can be found there.
-                    if (event.item.call_id && ![...syntheticIdByCallId.values()].includes(syntheticId)) {
-                        syntheticIdByCallId.set(event.item.call_id, syntheticId);
-                    }
+                    if (event.item.call_id) syntheticIdByCallId.set(event.item.call_id, syntheticId);
                     const metadata = { syntheticId, callId, name: event.item.name };
                     if (event.item.id) {
                         toolCallMetadata.set(event.item.id, metadata);
@@ -1641,17 +1638,11 @@ export function mapResponseStream(
                             model: refusalLog.model,
                         });
                     }
-                    const streamedAt = event.response.output.map((item) =>
-                        item.type === 'function_call' ? syntheticIdByCallId.get(item.call_id) : undefined,
-                    );
                     const missedArguments = event.response.output.flatMap((item, index) => {
                         if (item.type !== 'function_call') return [];
-                        // A call that was not streamed goes by position, unless another call here was streamed there.
-                        const position = `tool_${index}`;
-                        const unseen = streamedAt.includes(position) ? (item.call_id ?? position) : position;
                         const toolUse = completedCallArguments(
-                            streamedAt[index] ?? unseen,
-                            item.call_id ?? item.id ?? position,
+                            syntheticIdByCallId.get(item.call_id) ?? `tool_${index}`,
+                            item.call_id ?? item.id ?? `tool_${index}`,
                             item.name,
                             item.arguments,
                         );
