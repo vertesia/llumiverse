@@ -1490,8 +1490,9 @@ export function mapResponseStream(
     const toolCallMetadata = new Map<string, { syntheticId: string; callId?: string; name?: string }>();
     // Synthetic ids of the calls whose arguments were already yielded, from deltas or a completed event.
     const callsWithArguments = new Set<string>();
-    // The synthetic id each call was streamed under. An endpoint may use the same string as one call's item id and
-    // another call's `call_id`, so the two are kept apart.
+    const announcedCalls = new Set<string>();
+    // The synthetic id under which each call reached the caller. An endpoint may use the same string as one call's item
+    // id and another call's `call_id`, so the two are kept apart.
     const syntheticIdByCallId = new Map<string, string>();
     const syntheticIdByItemId = new Map<string, string>();
     let finalResponse: OpenAI.Responses.Response | undefined;
@@ -1549,6 +1550,7 @@ export function mapResponseStream(
                 if (event.type === 'response.output_item.added' && event.item.type === 'function_call') {
                     rememberSyntheticId(event.item, event.output_index);
                     const syntheticId = `tool_${event.output_index}`;
+                    announcedCalls.add(syntheticId);
                     const callId = event.item.call_id ?? event.item.id;
                     const metadata = { syntheticId, callId, name: event.item.name };
                     if (event.item.id) {
@@ -1599,7 +1601,6 @@ export function mapResponseStream(
                         yield { result: [], tool_use: [toolUse] } satisfies CompletionChunkObject;
                     }
                 } else if (event.type === 'response.output_item.done' && event.item.type === 'function_call') {
-                    rememberSyntheticId(event.item, event.output_index);
                     const syntheticId = `tool_${event.output_index}`;
                     const toolUse = completedCallArguments(
                         syntheticId,
@@ -1607,6 +1608,9 @@ export function mapResponseStream(
                         event.item.name,
                         event.item.arguments,
                     );
+                    if (announcedCalls.has(syntheticId) || callsWithArguments.has(syntheticId)) {
+                        rememberSyntheticId(event.item, event.output_index);
+                    }
                     if (toolUse) {
                         yield { result: [], tool_use: [toolUse] } satisfies CompletionChunkObject;
                     }
