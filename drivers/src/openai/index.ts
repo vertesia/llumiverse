@@ -1521,8 +1521,10 @@ export function mapResponseStream(
         const byProviderId = new Map<number, string>();
         for (const [index, item] of output.entries()) {
             if (item.type !== 'function_call') continue;
-            const syntheticId = syntheticIdByCallId.get(item.call_id) ?? syntheticIdByItemId.get(item.id ?? '');
-            if (!syntheticId) return byPosition;
+            const byCallId = syntheticIdByCallId.get(item.call_id);
+            const byItemId = syntheticIdByItemId.get(item.id ?? '');
+            const syntheticId = byCallId ?? byItemId;
+            if (!syntheticId || (byItemId && byItemId !== syntheticId)) return byPosition;
             byProviderId.set(index, syntheticId);
         }
         if (new Set(byProviderId.values()).size < byProviderId.size) return byPosition;
