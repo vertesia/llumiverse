@@ -53,6 +53,7 @@ const VERTEXAI_LIFECYCLE: readonly ModelLifecycleEntry[] = [
 ];
 
 // https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule
+// Last checked on 2026-12-20.
 // Azure OpenAI and Microsoft Foundry models. Fine-tuned model dates and models listed without a retirement date are
 // left out.
 const AZURE_LIFECYCLE: readonly ModelLifecycleEntry[] = [
@@ -144,11 +145,13 @@ const AZURE_LIFECYCLE: readonly ModelLifecycleEntry[] = [
     { id: 'gpt-chat-latest', version: '2026-08-06', retirement_date: '2027-01-12' },
     { id: 'gpt-chat-latest', version: '2026-10-07', retirement_date: '2027-02-02' },
     { id: 'gpt-image-1', version: '2025-04-15', retirement_date: '2026-10-28' },
-    { id: 'gpt-image-1-mini', version: '2025-10-06', retirement_date: '2027-04-07' },
-    { id: 'gpt-image-1.5', version: '2025-12-16', retirement_date: '2027-06-16' },
-    { id: 'gpt-image-2', version: '2026-04-21', retirement_date: '2027-10-21' },
+    { id: 'gpt-image-1-mini', version: '2025-10-06', retirement_date: '2027-03-01' },
+    { id: 'gpt-image-1.5', version: '2025-12-16', retirement_date: '2027-03-01' },
+    { id: 'gpt-image-2', version: '2026-04-21', retirement_date: '2027-03-01' },
     { id: 'gpt-image-2.5-flare', version: '2026-09-09', retirement_date: '2027-09-09' },
     { id: 'gpt-image-2.5-sunburst', version: '2026-09-09', retirement_date: '2027-09-09' },
+    { id: 'gpt-image-2.6-flare', version: '2026-11-04', retirement_date: '2027-11-04' },
+    { id: 'gpt-image-2.6-sunburst', version: '2026-11-04', retirement_date: '2027-11-04' },
     { id: 'gpt-live-1', version: '2026-09-10', retirement_date: '2027-09-10' },
     { id: 'gpt-live-transcribe', version: '2026-07-28', retirement_date: '2028-02-01' },
     { id: 'gpt-oss-120b', retirement_date: '2027-09-15' },
