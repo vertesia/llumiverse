@@ -694,14 +694,16 @@ function getOpenRouterReasoningEffortLevels(model: string, family: string): read
         case 'qwen': {
             // Qwen Flash, Omni and Coder models take no effort on OpenRouter.
             if (/(?:flash|omni|coder)/.test(model) || !isQwenVersionGte(model, 3, 8)) return undefined;
+            if (isQwenVersionGte(model, 4, 0)) return ['none', 'low', 'high', 'xhigh'];
             if (!/-max(?:[-_.:]|$)/.test(model)) {
                 // The 27B model reasons by default and can switch it off; the 2.4T model requires reasoning.
                 return /-27b(?:[-_.:]|$)/.test(model) ? ['none', 'low', 'medium', 'xhigh'] : ['low', 'medium', 'xhigh'];
             }
-            return isQwenVersionGte(model, 4, 0)
-                ? ['none', 'low', 'high', 'xhigh']
-                : ['minimal', 'low', 'medium', 'high', 'xhigh'];
+            return ['minimal', 'low', 'medium', 'high', 'xhigh'];
         }
+        case 'deepseek':
+            // The V4 releases before V4.1 list different levels per snapshot, so they get no effort option here.
+            return isDeepSeekVersionGte(model, 4, 1) ? ['none', 'low', 'high', 'max'] : undefined;
     }
     // Tencent Hunyuan Hy 3+ (`hy3`, `hy4-preview`); the Flash tier and the `hy-mt` translation models take no effort.
     const hunyuan = /(?:^|\/)hy(\d+)(?:-preview)?$/.exec(model);
