@@ -7,6 +7,7 @@ import {
     isKimiVersionGte,
     isMetaMuseModel,
     isModelFamilyVersionGTE,
+    isMuseGlimmer15OrLater,
     isOpenAIGptProModel,
     isOpenAIGptVersionGTE,
     isQwenVersionGte,
@@ -170,6 +171,8 @@ export function getContextWindowSize(model: string): number | undefined {
     if (model.includes('deepseek')) return 128_000;
     // Qwen
     if (isHostedQwenTier(model) || model.includes('qwen3-coder-flash')) return 1_000_000;
+    // Qwen 4 open-weight models are 1M natively. https://huggingface.co/Qwen/Qwen4-35B-A3B
+    if (isQwenVersionGte(model, 4, 0)) return 1_048_576;
     if (model.includes('qwen3-next')) return 262_144;
     if (model.includes('qwen3-coder')) return 262_144;
     if (model.includes('qwen')) return 262_144;
@@ -185,8 +188,9 @@ export function getContextWindowSize(model: string): number | undefined {
     if (isGlmTextVersionGte(model, 5, 2) || isModelFamilyVersionGTE(model, 'glm-', 5, 3)) return 1_000_000;
     if (isGlmTextVersionGte(model, 4, 6)) return 200_000;
     if (model.includes('glm-')) return 128_000;
-    // Meta Muse (Glimmer is the small 128K model), Xiaomi MiMo and StepFun Step
-    if (model.includes('muse-glimmer')) return 131_072;
+    // Meta Muse, Xiaomi MiMo and StepFun Step. The first Glimmer is 128K, 1.5 and later 1M like the other Muse models.
+    // https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B
+    if (model.includes('muse-glimmer') && !isMuseGlimmer15OrLater(model)) return 131_072;
     if (isMetaMuseModel(model)) return 1_048_576;
     if (isModelFamilyVersionGTE(model, 'mimo-v', 2, 6)) return 1_050_000;
     if (isModelFamilyVersionGTE(model, 'step-', 5, 0)) return 1_048_576;

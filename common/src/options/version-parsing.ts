@@ -82,6 +82,17 @@ export function isMetaMuseModel(model: string): boolean {
     return /(?:^|[-_.])muse-/.test(model);
 }
 
+/**
+ * Muse Glimmer 1.5 and later (`muse-glimmer-1.5`, `Muse-Glimmer-1.5-30B`). The first release carries only its size
+ * (`muse-glimmer-30b`), which is not a version.
+ */
+export function isMuseGlimmer15OrLater(model: string): boolean {
+    const match = /muse-glimmer-(\d+)(?:\.(\d+))?(?![\d.]*b)/i.exec(model);
+    if (!match) return false;
+    const major = Number(match[1]);
+    return major > 1 || (major === 1 && Number(match[2] ?? 0) >= 5);
+}
+
 /** Thinking Machines Inkling, under any publisher prefix or local quantization suffix (`Inkling-2-Mini-GGUF`). */
 export function isInklingModel(model: string): boolean {
     return /(?:^|[-_./])inkling(?:[-_.:]|$)/i.test(model);
