@@ -252,6 +252,45 @@ describe('mapResponseStream function call arguments', () => {
             });
         });
 
+        it('goes by position when ids first appear on completed items without arguments', async () => {
+            // The items complete in another order than they were announced, so their index names the wrong call.
+            const unnamed = (index: number, name: string) => ({
+                ...(added(index, name) as object),
+                item: { type: 'function_call', name, arguments: '' },
+            });
+            const calls = await streamedCalls([
+                unnamed(0, 'search'),
+                unnamed(1, 'fetch'),
+                { type: 'response.output_item.done', output_index: 0, item: functionCall(1, 'fetch', '') },
+                { type: 'response.output_item.done', output_index: 1, item: functionCall(0, 'search', '') },
+                completed([functionCall(0, 'search', '{"q":"x"}'), functionCall(1, 'fetch', '{"id":"a1"}')]),
+            ]);
+            expect(calls).toEqual({
+                tool_0: { name: 'search', input: '{"q":"x"}' },
+                tool_1: { name: 'fetch', input: '{"id":"a1"}' },
+            });
+        });
+
+        it('goes by position when a reused item id leads to an earlier call', async () => {
+            const reused = (name: string, args: string, callId?: string) => ({
+                type: 'function_call',
+                id: 'fc_same',
+                ...(callId ? { call_id: callId } : {}),
+                name,
+                arguments: args,
+            });
+            const calls = await streamedCalls([
+                { type: 'response.output_item.added', output_index: 0, item: reused('search', '') },
+                { type: 'response.output_item.done', output_index: 0, item: reused('search', '{"q":"x"}') },
+                { type: 'response.output_item.added', output_index: 1, item: reused('fetch', '') },
+                completed([{ type: 'message', content: [] }, reused('fetch', '{"id":"a1"}', 'call_1')]),
+            ]);
+            expect(calls).toEqual({
+                tool_0: { name: 'search', input: '{"q":"x"}' },
+                tool_1: { name: 'fetch', input: '{"id":"a1"}' },
+            });
+        });
+
         it('goes by position when two calls were streamed at the same index', async () => {
             const calls = await streamedCalls([
                 added(0, 'search'),

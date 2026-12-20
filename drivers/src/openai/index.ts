@@ -1512,12 +1512,17 @@ export function mapResponseStream(
 
     /**
      * The synthetic id of each item in the terminal response. Some Responses-compatible endpoints number that output
-     * differently from their stream events, and a call read by position would then reach the caller a second time. So the
-     * provider's ids are used when they lead every call to a different streamed call. If they do not, they cannot be
-     * relied on for this response, and every item keeps its position.
+     * differently from their stream events, and a call read by position would then reach the caller a second time. That
+     * takes a position at which no call was streamed, so only then are the provider's ids used, and only when they lead
+     * every call to a different streamed call. Otherwise every item keeps its position.
      */
     const terminalSyntheticIds = (output: OpenAI.Responses.ResponseOutputItem[]): string[] => {
         const byPosition = output.map((_item, index) => `tool_${index}`);
+        const wasStreamed = (syntheticId: string) =>
+            announcedCalls.has(syntheticId) || callsWithArguments.has(syntheticId);
+        if (output.every((item, index) => item.type !== 'function_call' || wasStreamed(byPosition[index]))) {
+            return byPosition;
+        }
         const byProviderId = new Map<number, string>();
         for (const [index, item] of output.entries()) {
             if (item.type !== 'function_call') continue;
