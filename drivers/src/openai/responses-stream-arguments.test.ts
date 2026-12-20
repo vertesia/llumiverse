@@ -157,6 +157,19 @@ describe('mapResponseStream function call arguments', () => {
         });
     });
 
+    it('keeps a call that only the terminal response has when the others are matched by id', async () => {
+        const calls = await streamedCalls([
+            added(1, 'search'),
+            { type: 'response.output_item.done', output_index: 3, item: functionCall(3, 'fetch', '{"id":"a3"}') },
+            completed([
+                functionCall(1, 'search', '{"q":"x"}'),
+                functionCall(2, 'fetch', '{"id":"a2"}'),
+                functionCall(3, 'fetch', '{"id":"a3"}'),
+            ]),
+        ]);
+        expect(Object.values(calls).map((call) => call.input)).toEqual(['{"q":"x"}', '{"id":"a3"}', '{"id":"a2"}']);
+    });
+
     describe('when reading the terminal response by position returns no call twice', () => {
         it('goes by position when an endpoint sends no ids', async () => {
             const noIds = (name: string, args: string) => ({ type: 'function_call', name, arguments: args });
@@ -337,6 +350,25 @@ describe('mapResponseStream function call arguments', () => {
                 tool_0: { name: 'search', input: '{"q":"x"}' },
                 tool_1: { name: 'fetch', input: '{"id":"a1"}' },
             });
+        });
+
+        it('does not take empty call ids for the same call', async () => {
+            const emptyId = (index: number, args: string) => ({ ...functionCall(index, 'fetch', args), call_id: '' });
+            const calls = await streamedCalls([
+                { ...(added(3, 'search') as object), item: functionCall(0, 'search', '') },
+                completed([
+                    functionCall(0, 'search', '{"q":"x"}'),
+                    emptyId(1, '{"id":"a1"}'),
+                    emptyId(2, '{"id":"a2"}'),
+                    functionCall(3, 'fetch', '{"id":"a3"}'),
+                ]),
+            ]);
+            expect(Object.values(calls).map((call) => call.input)).toEqual([
+                '{"id":"a3"}',
+                '{"q":"x"}',
+                '{"id":"a1"}',
+                '{"id":"a2"}',
+            ]);
         });
 
         it('goes by position when two calls were streamed at the same index', async () => {

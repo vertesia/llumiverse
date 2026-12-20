@@ -1504,16 +1504,20 @@ export function mapResponseStream(
         const idsByPosition = new Map(providerIds);
         for (const [index, item] of output.entries()) {
             if (item.type !== 'function_call' || callsWithArguments.has(byPosition[index])) continue;
-            if (isJSONObjectText(item.arguments)) {
-                idsByPosition.set(byPosition[index], item.call_id ?? item.id ?? byPosition[index]);
-            }
+            const providerId = item.call_id ?? item.id ?? byPosition[index];
+            // The caller ignores an empty id.
+            if (providerId && isJSONObjectText(item.arguments)) idsByPosition.set(byPosition[index], providerId);
         }
         if (new Set(idsByPosition.values()).size === idsByPosition.size) return byPosition;
         const streamed = new Map([...providerIds].map(([syntheticId, providerId]) => [providerId, syntheticId]));
-        return output.map((item, index) => {
-            const providerId = item.type === 'function_call' ? (item.call_id ?? item.id) : undefined;
-            return (providerId && streamed.get(providerId)) || byPosition[index];
-        });
+        const matched = output.map((item) =>
+            item.type === 'function_call' ? streamed.get(item.call_id ?? item.id ?? '') : undefined,
+        );
+        // A call that was not streamed must not take the place of one that was.
+        return byPosition.map(
+            (syntheticId, index) =>
+                matched[index] ?? (matched.includes(syntheticId) ? `terminal_${syntheticId}` : syntheticId),
+        );
     };
 
     /**
