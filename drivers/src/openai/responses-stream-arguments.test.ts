@@ -157,6 +157,37 @@ describe('mapResponseStream function call arguments', () => {
         });
     });
 
+    it('returns every call when an endpoint streams them all at the same index', async () => {
+        const calls = await streamedCalls([
+            added(0, 'search'),
+            { type: 'response.output_item.done', output_index: 0, item: functionCall(0, 'search', '{"q":"x"}') },
+            { ...(added(1, 'fetch') as object), output_index: 0 },
+            { type: 'response.output_item.done', output_index: 0, item: functionCall(1, 'fetch', '{"id":"a1"}') },
+            completed([functionCall(0, 'search', '{"q":"x"}'), functionCall(1, 'fetch', '{"id":"a1"}')]),
+        ]);
+        expect(Object.values(calls).map((call) => call.input)).toEqual(['{"q":"x"}', '{"id":"a1"}']);
+    });
+
+    it('keeps a call that only the terminal response has', async () => {
+        const calls = await streamedCalls([
+            added(1, 'search'),
+            completed([functionCall(1, 'search', '{"q":"x"}'), functionCall(2, 'fetch', '{"id":"a1"}')]),
+        ]);
+        expect(Object.values(calls)).toEqual([
+            { name: 'search', input: '{"q":"x"}' },
+            { name: 'fetch', input: '{"id":"a1"}' },
+        ]);
+    });
+
+    it('returns a call once when the terminal response gives every call a new id', async () => {
+        const calls = await streamedCalls([
+            added(0, 'search'),
+            { type: 'response.output_item.done', output_index: 0, item: functionCall(0, 'search', '{"q":"x"}') },
+            completed([{ ...functionCall(0, 'search', '{"q":"x"}'), call_id: 'call_new' }]),
+        ]);
+        expect(calls).toEqual({ tool_0: { name: 'search', input: '{"q":"x"}' } });
+    });
+
     it('goes by position when an endpoint sends no ids', async () => {
         const noIds = (name: string, args: string) => ({ type: 'function_call', name, arguments: args });
         const calls = await streamedCalls([
