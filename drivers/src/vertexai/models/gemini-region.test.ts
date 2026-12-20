@@ -3,6 +3,8 @@ import { resolveGeminiRegion } from './gemini.js';
 
 describe('Gemini region resolution', () => {
     it.each([
+        ['gemini-helium', undefined, 'global'],
+        ['gemini-helium', 'us', 'us'],
         ['gemini-4-argon', undefined, 'global'],
         ['gemini-4-argon', 'us', 'us'],
         ['gemini-4-argon', 'eu', 'eu'],

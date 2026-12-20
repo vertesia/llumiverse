@@ -12,6 +12,7 @@ import {
     getConversationMeta,
     type HttpTimeoutOptions,
     incrementConversationTurn,
+    isGeminiModelVersionGte,
     isMetaMuseModel,
     isVertexOpenAIResponsesModel,
     LlumiverseError,
@@ -1004,15 +1005,11 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
                             return false;
                         }
                         if (modelFamily.some((family) => modelName.includes(family))) {
-                            const versionMatch = modelName.match(/gemini-(\d+(?:\.\d+)?)/);
-                            if (versionMatch) {
-                                const version = parseFloat(versionMatch[1]);
-                                if (version >= 2.5) {
-                                    // Check if already present
-                                    const shortName = modelName.split('/').pop();
-                                    const globalName = `Global ${shortName}`;
-                                    return !models.some((m) => m.name === globalName);
-                                }
+                            if (isGeminiModelVersionGte(modelName, '2.5')) {
+                                // Check if already present
+                                const shortName = modelName.split('/').pop();
+                                const globalName = `Global ${shortName}`;
+                                return !models.some((m) => m.name === globalName);
                             }
                             return false;
                         }

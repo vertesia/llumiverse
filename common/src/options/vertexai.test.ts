@@ -58,6 +58,7 @@ describe('Vertex AI MaaS metadata', () => {
         ['gemini-4-flash', 1_048_576, 65_536, 1_048_576],
         ['gemini-4-argon', 1_048_576, 65_536, 1_048_576],
         ['gemini-4-argon-cyber-permissive', 1_048_576, 65_536, 1_048_576],
+        ['gemini-helium', 1_048_576, 65_536, 1_048_576],
         ['gemini-5-pro', 1_048_576, 65_536, 1_048_576],
     ] as const)(
         'aligns Gemini limits across public metadata for %s',
@@ -302,6 +303,7 @@ describe('Vertex Gemini reasoning metadata', () => {
         ['gemini-4-hydrogen', ['low', 'medium', 'high', 'xhigh']],
         ['gemini-4.5-hydrogen-preview', ['low', 'medium', 'high', 'xhigh']],
         ['gemini-4-neon', ['low', 'medium', 'high', 'xhigh']],
+        ['gemini-helium', ['minimal', 'low', 'medium', 'high', 'xhigh']],
         ['gemini-3-pro-preview', ['low', 'high']],
         ['gemini-3.1-pro-preview', ['low', 'medium', 'high']],
         ['gemini-3.1-flash-lite-image', ['minimal', 'high']],
@@ -316,7 +318,7 @@ describe('Vertex Gemini reasoning metadata', () => {
         expect(Object.values(effort.enum)).toEqual(values);
     });
 
-    it.each(['gemini-3.7-flash', 'gemini-3.8-flash', 'gemini-4.0-flash', 'gemini-4-argon'])(
+    it.each(['gemini-3.7-flash', 'gemini-3.8-flash', 'gemini-4.0-flash', 'gemini-4-argon', 'gemini-helium'])(
         'hides unsupported sampling options for %s',
         (model) => {
             const names = getVertexAiOptions(model).options.map((item) => item.name);

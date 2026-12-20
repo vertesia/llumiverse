@@ -68,6 +68,21 @@ describe('Gemini thinking configuration', () => {
         ).toMatchObject({ enum: { 'Extra high': 'xhigh' } });
     });
 
+    it('sends a thinking level, not a budget, for Gemini Helium', () => {
+        // Helium has no version in its ID and rejects thinking_budget with a 400.
+        // https://docs.cloud.google.com/gemini/platform/models/gemini/helium
+        for (const [effort, thinkingLevel] of [
+            ['minimal', ThinkingLevel.MINIMAL],
+            ['high', ThinkingLevel.HIGH],
+            ['xhigh', ThinkingLevel.XHIGH],
+        ] as const) {
+            expect(geminiThinkingConfig(options('gemini-helium', { effort }))).toEqual({
+                includeThoughts: true,
+                thinkingLevel,
+            });
+        }
+    });
+
     it('passes through caller effort even when advisory metadata does not offer it', () => {
         expect(geminiThinkingConfig(options('gemini-3.1-flash-image', { effort: 'low' }))).toEqual({
             includeThoughts: true,
