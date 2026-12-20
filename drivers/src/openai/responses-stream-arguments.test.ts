@@ -201,6 +201,29 @@ describe('mapResponseStream function call arguments', () => {
             });
         });
 
+        it('goes by position when a completed item never reached the caller', async () => {
+            // The response stopped inside the second call. It must stay the last call the caller sees, to be dropped.
+            const calls = await streamedCalls([
+                { type: 'response.output_item.done', output_index: 0, item: functionCall(0, 'search', '') },
+                added(1, 'delete_rows'),
+                {
+                    type: 'response.incomplete',
+                    response: {
+                        id: 'resp_1',
+                        status: 'incomplete',
+                        incomplete_details: { reason: 'max_output_tokens' },
+                        output: [
+                            { type: 'message', content: [] },
+                            functionCall(0, 'search', '{"q":"x"}'),
+                            functionCall(1, 'delete_rows', '{"where":"id='),
+                        ],
+                        usage: null,
+                    },
+                },
+            ]);
+            expect(calls).toEqual({ tool_1: { name: 'search', input: '{"q":"x"}' } });
+        });
+
         it('goes by position when two calls were streamed at the same index', async () => {
             const calls = await streamedCalls([
                 added(0, 'search'),
