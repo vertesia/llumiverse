@@ -14,6 +14,30 @@ blockExoticSubdeps: true
 minimumReleaseAge: 4320 # 3 days in minutes, minimumReleaseAge protects against supply chain attacks.
 minimumReleaseAgeStrict: true
 minimumReleaseAgeExclude:
+  # TypeScript 7.1.2 (published 2026-12-17) and its native compiler packages, adopted inside the cooldown.
+  # Drop these entries once it is past the cooldown.
+  - typescript@7.1.2
+  - '@typescript/typescript-aix-ppc64@7.1.2'
+  - '@typescript/typescript-android-arm64@7.1.2'
+  - '@typescript/typescript-darwin-arm64@7.1.2'
+  - '@typescript/typescript-darwin-x64@7.1.2'
+  - '@typescript/typescript-freebsd-arm64@7.1.2'
+  - '@typescript/typescript-freebsd-x64@7.1.2'
+  - '@typescript/typescript-linux-arm@7.1.2'
+  - '@typescript/typescript-linux-arm64@7.1.2'
+  - '@typescript/typescript-linux-loong64@7.1.2'
+  - '@typescript/typescript-linux-mips64el@7.1.2'
+  - '@typescript/typescript-linux-ppc64@7.1.2'
+  - '@typescript/typescript-linux-riscv64@7.1.2'
+  - '@typescript/typescript-linux-s390x@7.1.2'
+  - '@typescript/typescript-linux-x64@7.1.2'
+  - '@typescript/typescript-netbsd-arm64@7.1.2'
+  - '@typescript/typescript-netbsd-x64@7.1.2'
+  - '@typescript/typescript-openbsd-arm64@7.1.2'
+  - '@typescript/typescript-openbsd-x64@7.1.2'
+  - '@typescript/typescript-sunos-x64@7.1.2'
+  - '@typescript/typescript-win32-arm64@7.1.2'
+  - '@typescript/typescript-win32-x64@7.1.2'
   # Responses input_transformations (reasoning inputs the server withheld).
   - openai@7.56.0
   # Responses input_audio content parts (GPT-6.3 Astra audio input).
@@ -32,7 +56,7 @@ catalog:
   # its own local workspace and lockfile, so an override in another repository cannot control it.
   zod: "4.6.7"
   vitest: "5.1.2"
-  typescript: "7.0.2"
+  typescript: "7.1.2"
   "@types/node": "^24.19.4"
   google-auth-library: "^11.4.0"
 overrides:
