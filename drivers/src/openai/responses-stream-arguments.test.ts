@@ -210,6 +210,135 @@ describe('mapResponseStream function call arguments', () => {
         }
     });
 
+    describe('when an endpoint sends incomplete or overlapping ids', () => {
+        type Item = { id?: string; call_id?: string; name?: string; arguments?: string };
+        const item = (fields: Item) => ({ type: 'function_call', name: 'search', arguments: '', ...fields });
+        const addedItem = (index: number, fields: Item) => ({
+            type: 'response.output_item.added',
+            output_index: index,
+            item: item(fields),
+        });
+        const doneItem = (index: number, fields: Item) => ({
+            type: 'response.output_item.done',
+            output_index: index,
+            item: item(fields),
+        });
+        const delta = (index: number, itemId: string | undefined, text: string) => ({
+            type: 'response.function_call_arguments.delta',
+            output_index: index,
+            item_id: itemId,
+            delta: text,
+        });
+        const X = '{"q":"x"}';
+        const Y = '{"q":"y"}';
+
+        /** The calls as the caller runs them: result id and arguments, in arrival order. */
+        async function finalCalls(list: unknown[]): Promise<{ id: string; input: string }[]> {
+            const calls = new Map<string, { id: string; input: string }>();
+            for await (const chunk of mapResponseStream(events(list))) {
+                for (const tool of ((chunk as CompletionChunkObject).tool_use ?? []) as (ToolUse<unknown> & {
+                    _actual_id?: string;
+                })[]) {
+                    const call = calls.get(tool.id) ?? { id: tool.id, input: '' };
+                    calls.set(tool.id, call);
+                    if (tool._actual_id) call.id = tool._actual_id;
+                    if (typeof tool.tool_input === 'string') call.input += tool.tool_input;
+                }
+            }
+            return [...calls.values()];
+        }
+
+        it('keeps one call when its events carry different id fields', async () => {
+            const calls = await finalCalls([
+                addedItem(0, { id: 'item_a' }),
+                delta(0, 'item_a', X),
+                doneItem(0, { call_id: 'call_a', arguments: X }),
+                completed([item({ id: 'item_a', call_id: 'call_a', arguments: X })]),
+            ]);
+            expect(calls.map((call) => call.input)).toEqual([X]);
+        });
+
+        it('sends arguments without an item id to the call last announced at that index', async () => {
+            const a = { id: 'item_a', call_id: 'call_a' };
+            const b = { id: 'item_b', call_id: 'call_b' };
+            for (const arguments_ of [
+                delta(0, undefined, Y),
+                { type: 'response.function_call_arguments.done', output_index: 0, arguments: Y },
+            ]) {
+                const calls = await finalCalls([
+                    addedItem(0, a),
+                    addedItem(0, b),
+                    arguments_,
+                    completed([item({ ...b, arguments: Y }), item({ ...a, arguments: X })]),
+                ]);
+                expect(calls).toEqual([
+                    { id: 'call_a', input: X },
+                    { id: 'call_b', input: Y },
+                ]);
+            }
+        });
+
+        it('keeps two calls when the item id of one equals the call id of the other', async () => {
+            const a = { id: 'item_a', call_id: 'call_a' };
+            const b = { id: 'item_b', call_id: 'item_a' };
+            const calls = await finalCalls([
+                addedItem(0, a),
+                addedItem(1, b),
+                completed([item({ ...a, arguments: X }), item({ ...b, arguments: Y })]),
+            ]);
+            expect(calls).toEqual([
+                { id: 'call_a', input: X },
+                { id: 'item_a', input: Y },
+            ]);
+        });
+
+        it('uses a provider id that arrives after the call was announced without one', async () => {
+            for (const late of [{ id: 'item_a' }, { call_id: 'item_a' }]) {
+                const calls = await finalCalls([
+                    addedItem(0, {}),
+                    doneItem(0, { ...late, arguments: X }),
+                    completed([item({ ...late, arguments: X })]),
+                ]);
+                expect(calls).toEqual([{ id: 'item_a', input: X }]);
+            }
+        });
+
+        it('keeps one call when its ids arrive one event at a time', async () => {
+            const calls = await finalCalls([
+                addedItem(0, {}),
+                doneItem(0, { id: 'item_a', arguments: X }),
+                completed([item({ id: 'item_a', call_id: 'call_a', arguments: X })]),
+            ]);
+            expect(calls.map((call) => call.input)).toEqual([X]);
+        });
+
+        it('keeps one call when its item id changes between events', async () => {
+            const calls = await finalCalls([
+                addedItem(0, { id: 'item_1', call_id: 'call_a' }),
+                delta(0, 'item_2', X),
+                doneItem(0, { id: 'item_3', call_id: 'call_a', arguments: X }),
+                completed([item({ id: 'item_4', call_id: 'call_a', arguments: X })]),
+            ]);
+            expect(calls).toEqual([{ id: 'call_a', input: X }]);
+
+            const withoutCallId = await finalCalls([
+                addedItem(0, { id: 'item_1' }),
+                doneItem(0, { id: 'item_2', arguments: X }),
+                completed([item({ id: 'item_3', call_id: 'call_a', arguments: X })]),
+            ]);
+            expect(withoutCallId.map((call) => call.input)).toEqual([X]);
+        });
+
+        it('treats an empty id as a missing one', async () => {
+            const calls = await finalCalls([
+                addedItem(0, { id: 'item_a', call_id: '' }),
+                doneItem(0, { id: 'item_a', call_id: 'call_a', arguments: X }),
+                completed([item({ id: 'item_a', call_id: 'call_a', arguments: X })]),
+            ]);
+            expect(calls).toEqual([{ id: 'call_a', input: X }]);
+        });
+    });
+
     it('leaves a cut-off call without arguments when the response stopped inside it', async () => {
         const inputs: Record<string, string> = {};
         const stream = mapResponseStream(
