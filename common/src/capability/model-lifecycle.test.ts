@@ -63,6 +63,13 @@ describe('getModelLifecycleDates', () => {
         expect(getModelLifecycleDates('gpt-4o', Providers.azure_foundry, '2024-11-20')).toEqual({
             retirement_date: '2027-04-14',
         });
+        // Image model names that share a prefix keep their own dates.
+        expect(getModelLifecycleDates('gpt-image-2', Providers.azure_foundry, '2026-04-21')).toEqual({
+            retirement_date: '2027-03-01',
+        });
+        expect(getModelLifecycleDates('gpt-image-2.6-flare-2026-11-04', Providers.azure_openai)).toEqual({
+            retirement_date: '2027-11-04',
+        });
         // Versions of gpt-4o retire on different dates, so the bare name has no single date.
         expect(getModelLifecycleDates('gpt-4o', Providers.azure_foundry)).toBeUndefined();
         // A version the table does not know gets no date from another version.
