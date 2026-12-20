@@ -149,14 +149,24 @@ export function isGeminiOmniVersionGte(model: string, major: number, minor: numb
 }
 
 /**
- * Model-specific exception: Gemini 4 Hydrogen and Neon add the XHIGH thinking level, which Gemini 4 Argon and Carbon
- * do not offer, so it follows those tiers rather than a version. The tiers are matched on any generation and suffix
- * (`gemini-4-hydrogen`, `google/gemini-4-neon:batch`) so later Hydrogen and Neon releases keep it.
+ * Model-specific exception: Gemini Hydrogen, Neon and Helium add the XHIGH thinking level, which Gemini 4 Argon and
+ * Carbon do not offer, so it follows those tiers rather than a version. The tiers are matched on any generation, with
+ * or without a version, and any suffix (`gemini-4-hydrogen`, `gemini-helium`, `google/gemini-4-neon:batch`) so later
+ * releases keep it.
  * https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/4-hydrogen
  * https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/4-neon
+ * https://docs.cloud.google.com/gemini/platform/models/gemini/helium
  */
 export function supportsGeminiXHighThinking(model: string): boolean {
-    return /(?:^|[/.])gemini-\d+(?:\.\d+)?-(?:hydrogen|neon)(?:$|[^a-z0-9])/.test(model.toLowerCase());
+    return /(?:^|[/.])gemini-(?:\d+(?:\.\d+)?-)?(?:hydrogen|neon|helium)(?:$|[^a-z0-9])/.test(model.toLowerCase());
+}
+
+/**
+ * Model-specific exception: Gemini Helium accepts the MINIMAL thinking level, which the Gemini 4 tiers reject.
+ * https://docs.cloud.google.com/gemini/platform/models/gemini/helium
+ */
+export function isGeminiHeliumModel(model: string): boolean {
+    return /(?:^|[/.])gemini-(?:\d+(?:\.\d+)?-)?helium(?:$|[^a-z0-9])/.test(model.toLowerCase());
 }
 
 /**
@@ -668,12 +678,23 @@ export function getAvailableEffortLevels(modelString: string): Record<string, Cl
 // ============================================================================
 
 /**
+ * Generation of the named Gemini tiers when their ID carries no version (`gemini-helium`, or an alias such as
+ * `gemini-hydrogen-latest`). Google documents Helium as using the same core API design as the Gemini 4 models.
+ * Only the known tier names match, so special-purpose IDs (`gemini-embedding-2`, `gemini-decision-2`) and legacy ones
+ * (`gemini-pro`) stay unversioned.
+ * https://aistudio.google.com/docs/whats-new-gemini-helium
+ */
+const UNVERSIONED_GEMINI_TIER = /^gemini-(?:argon|carbon|helium|hydrogen|neon)(?:$|[^a-z0-9])/i;
+const UNVERSIONED_GEMINI_TIER_VERSION = '4';
+
+/**
  * Extract Gemini version from a model ID.
  *
  * Examples:
  * - "locations/global/publishers/google/models/gemini-2.5-flash" -> "2.5"
  * - "publishers/google/models/gemini-3-pro-image-preview" -> "3"
  * - "gemini-3.1-flash-lite-preview" -> "3.1"
+ * - "gemini-helium" -> "4" (named tier without a version)
  *
  * @param modelId - The model identifier string
  * @returns Version string (e.g., "2.5", "3", "3.1"), or undefined if not parseable
@@ -681,7 +702,8 @@ export function getAvailableEffortLevels(modelString: string): Record<string, Cl
 export function getGeminiModelVersion(modelId: string): string | undefined {
     const modelName = modelId.split('/').pop() ?? modelId;
     const match = modelName.match(/^gemini-(\d+(?:\.\d+)?)/i);
-    return match?.[1];
+    if (match) return match[1];
+    return UNVERSIONED_GEMINI_TIER.test(modelName) ? UNVERSIONED_GEMINI_TIER_VERSION : undefined;
 }
 
 /**

@@ -33,6 +33,7 @@ import {
 import {
     hasGeminiSamplingRestriction,
     hasSamplingParameterRestriction,
+    isGeminiHeliumModel,
     isGeminiLongDecodeModel,
     isGeminiModelVersionGte,
     isGeminiOmniVersionGte,
@@ -457,6 +458,9 @@ function getGeminiEffortOptions(model: string): Record<string, string> {
         model.includes('gemini-nano-banana')
     ) {
         return { Minimal: 'minimal', High: 'high' };
+    }
+    if (isGeminiHeliumModel(model)) {
+        return { Minimal: 'minimal', Low: 'low', Medium: 'medium', High: 'high', 'Extra high': 'xhigh' };
     }
     if (supportsGeminiXHighThinking(model)) {
         return { Low: 'low', Medium: 'medium', High: 'high', 'Extra high': 'xhigh' };

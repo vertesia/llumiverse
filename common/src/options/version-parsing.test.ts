@@ -398,6 +398,27 @@ describe('Gemini Omni versions', () => {
     });
 });
 
+describe('Gemini tiers without a version', () => {
+    it.each([
+        ['gemini-helium', '4'],
+        ['locations/global/publishers/google/models/gemini-helium', '4'],
+        ['google/gemini-helium:batch', '4'],
+        ['~google/gemini-hydrogen-latest', '4'],
+        ['gemini-4.5-hydrogen-preview', '4.5'],
+        ['gemini-5-helium', '5'],
+        ['gemini-heliumx', undefined],
+        ['gemini-pro', undefined],
+        ['gemini-flash-latest', undefined],
+        ['gemini-embedding-2', undefined],
+        ['gemini-decision-2', undefined],
+        ['gemini-live-1', undefined],
+        ['gemini-nano-banana-3', undefined],
+        ['gemini-omni-1.2-flash', undefined],
+    ])('%s -> %s', (model, expected) => {
+        expect(getGeminiModelVersion(model)).toBe(expected);
+    });
+});
+
 describe('Gemini XHIGH thinking', () => {
     it.each([
         ['gemini-4-hydrogen', true],
@@ -407,11 +428,16 @@ describe('Gemini XHIGH thinking', () => {
         ['gemini-4-neon', true],
         ['publishers/google/models/gemini-4-neon', true],
         ['google/gemini-4-neon:batch', true],
+        ['gemini-helium', true],
+        ['google/gemini-helium:batch', true],
+        ['~google/gemini-helium-latest', true],
+        ['gemini-5-helium', true],
         ['gemini-4-argon', false],
         ['gemini-4-carbon', false],
         ['gemini-4-flash', false],
         ['gemini-4-hydrogenx', false],
         ['gemini-4-neonx', false],
+        ['gemini-heliumx', false],
     ])('%s -> %s', (model, expected) => {
         expect(supportsGeminiXHighThinking(model)).toBe(expected);
     });
@@ -421,6 +447,7 @@ describe('Gemini long decode', () => {
     it.each([
         ['gemini-4-argon', true],
         ['gemini-4-argon-cyber-permissive', true],
+        ['gemini-helium', true],
         ['gemini-4-flash', true],
         ['locations/global/publishers/google/models/gemini-5-pro', true],
         ['gemini-3.8-flash', false],
