@@ -1490,35 +1490,10 @@ export function mapResponseStream(
     const toolCallMetadata = new Map<string, { syntheticId: string; callId?: string; name?: string }>();
     // Synthetic ids of the calls whose arguments were already yielded, from deltas or a completed event.
     const callsWithArguments = new Set<string>();
-    // The provider's id of each call that reached the caller, by synthetic id. The latest one counts, as for the caller.
-    const providerIds = new Map<string, string>();
+    // Where each call was streamed. Some Responses-compatible endpoints number the terminal response differently, and a
+    // call read by its position there would be returned twice.
+    const syntheticIdByCallId = new Map<string, string>();
     let finalResponse: OpenAI.Responses.Response | undefined;
-
-    /**
-     * The synthetic id of each item in the terminal response: its position, unless that would return a call twice. Some
-     * Responses-compatible endpoints number that output differently from their stream events, so a call read by position
-     * can reach the caller again under the same provider id, which fails the turn. Only then are calls matched by that id.
-     */
-    const terminalSyntheticIds = (output: OpenAI.Responses.ResponseOutputItem[]): string[] => {
-        const byPosition = output.map((_item, index) => `tool_${index}`);
-        const idsByPosition = new Map(providerIds);
-        for (const [index, item] of output.entries()) {
-            if (item.type !== 'function_call' || callsWithArguments.has(byPosition[index])) continue;
-            const providerId = item.call_id ?? item.id ?? byPosition[index];
-            // The caller ignores an empty id.
-            if (providerId && isJSONObjectText(item.arguments)) idsByPosition.set(byPosition[index], providerId);
-        }
-        if (new Set(idsByPosition.values()).size === idsByPosition.size) return byPosition;
-        const streamed = new Map([...providerIds].map(([syntheticId, providerId]) => [providerId, syntheticId]));
-        const matched = output.map((item) =>
-            item.type === 'function_call' ? streamed.get(item.call_id ?? item.id ?? '') : undefined,
-        );
-        // A call that was not streamed must not take the place of one that was.
-        return byPosition.map(
-            (syntheticId, index) =>
-                matched[index] ?? (matched.includes(syntheticId) ? `terminal_${syntheticId}` : syntheticId),
-        );
-    };
 
     /**
      * The arguments of a completed call, unless they were already yielded for that call. Only a complete JSON object is
@@ -1532,8 +1507,6 @@ export function mapResponseStream(
     ): (ToolUse<unknown> & { _actual_id?: string }) | undefined => {
         if (!args || callsWithArguments.has(syntheticId) || !isJSONObjectText(args)) return undefined;
         callsWithArguments.add(syntheticId);
-        // An endpoint may leave out the event's `item_id`, whatever its type says.
-        if (callId) providerIds.set(syntheticId, callId);
         return { id: syntheticId, _actual_id: callId, tool_name: name, tool_input: args };
     };
 
@@ -1550,7 +1523,7 @@ export function mapResponseStream(
                 if (event.type === 'response.output_item.added' && event.item.type === 'function_call') {
                     const syntheticId = `tool_${event.output_index}`;
                     const callId = event.item.call_id ?? event.item.id;
-                    if (callId) providerIds.set(syntheticId, callId);
+                    if (event.item.call_id) syntheticIdByCallId.set(event.item.call_id, syntheticId);
                     const metadata = { syntheticId, callId, name: event.item.name };
                     if (event.item.id) {
                         toolCallMetadata.set(event.item.id, metadata);
@@ -1572,7 +1545,6 @@ export function mapResponseStream(
                     const metadata = toolCallMetadata.get(event.item_id);
                     const syntheticId = metadata?.syntheticId ?? `tool_${event.output_index}`;
                     const callId = metadata?.callId ?? event.item_id;
-                    if (callId) providerIds.set(syntheticId, callId);
                     if (event.delta) {
                         callsWithArguments.add(syntheticId);
                     }
@@ -1609,6 +1581,7 @@ export function mapResponseStream(
                         event.item.arguments,
                     );
                     if (toolUse) {
+                        if (event.item.call_id) syntheticIdByCallId.set(event.item.call_id, syntheticId);
                         yield { result: [], tool_use: [toolUse] } satisfies CompletionChunkObject;
                     }
                 } else if (event.type === 'response.output_item.done' && event.item.type === 'image_generation_call') {
@@ -1665,12 +1638,11 @@ export function mapResponseStream(
                             model: refusalLog.model,
                         });
                     }
-                    const syntheticIds = terminalSyntheticIds(event.response.output);
                     const missedArguments = event.response.output.flatMap((item, index) => {
                         if (item.type !== 'function_call') return [];
                         const toolUse = completedCallArguments(
-                            syntheticIds[index],
-                            item.call_id ?? item.id ?? syntheticIds[index],
+                            syntheticIdByCallId.get(item.call_id) ?? `tool_${index}`,
+                            item.call_id ?? item.id ?? `tool_${index}`,
                             item.name,
                             item.arguments,
                         );
