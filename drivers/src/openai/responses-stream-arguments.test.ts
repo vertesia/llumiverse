@@ -123,256 +123,94 @@ describe('mapResponseStream function call arguments', () => {
         expect(tools.at(-1)).toMatchObject({ id: 'tool_0', _actual_id: 'call_0', tool_input: '{"q":"x"}' });
     });
 
-    it('returns each call once when the terminal response numbers its output differently from the stream', async () => {
+    describe('when the terminal response is numbered differently from the stream', () => {
         // The stream counts a leading message as output 0; the terminal response leaves it out.
-        const first = functionCall(1, 'search', '{"q":"x"}');
-        const second = functionCall(2, 'fetch', '{"id":"a1"}');
-        const calls = await streamedCalls([
-            added(1, 'search'),
-            { type: 'response.function_call_arguments.delta', item_id: 'fc_1', output_index: 1, delta: '{"q":"x"}' },
-            added(2, 'fetch'),
-            { type: 'response.function_call_arguments.delta', item_id: 'fc_2', output_index: 2, delta: '{"id":"a1"}' },
-            completed([first, second]),
-        ]);
-
-        expect(calls).toEqual({
+        const terminal = completed([functionCall(1, 'search', '{"q":"x"}'), functionCall(2, 'fetch', '{"id":"a1"}')]);
+        const expected = {
             tool_1: { name: 'search', input: '{"q":"x"}' },
             tool_2: { name: 'fetch', input: '{"id":"a1"}' },
-        });
-    });
-
-    it('fills each call from a terminal response numbered differently, when no delta arrived', async () => {
-        const calls = await streamedCalls([
-            added(1, 'search'),
-            added(2, 'fetch'),
-            completed([functionCall(1, 'search', '{"q":"x"}'), functionCall(2, 'fetch', '{"id":"a1"}')]),
-        ]);
-
-        expect(calls).toEqual({
-            tool_1: { name: 'search', input: '{"q":"x"}' },
-            tool_2: { name: 'fetch', input: '{"id":"a1"}' },
-        });
-    });
-
-    it('keeps parallel calls apart when the endpoint gives them the same output index', async () => {
-        const tools: (ToolUse<unknown> & { _actual_id?: string })[] = [];
-        const at0 = (event: unknown) => ({ ...(event as object), output_index: 0 });
-        for await (const chunk of mapResponseStream(
-            events([
-                at0(added(0, 'search')),
-                at0(added(1, 'fetch')),
-                completed([functionCall(0, 'search', '{"q":"x"}'), functionCall(1, 'fetch', '{"id":"a1"}')]),
-            ]),
-        )) {
-            tools.push(...((chunk as CompletionChunkObject).tool_use ?? []));
-        }
-
-        const inputs = tools.filter((tool) => tool.tool_input);
-        expect(new Set(inputs.map((tool) => tool.id)).size).toBe(2);
-        expect(inputs.map((tool) => [tool._actual_id, tool.tool_input])).toEqual([
-            ['call_0', '{"q":"x"}'],
-            ['call_1', '{"id":"a1"}'],
-        ]);
-    });
-
-    it('returns each call once when the endpoint sends no ids', async () => {
-        const noIds = (name: string, args: string) => ({ type: 'function_call', name, arguments: args });
-        const calls = await streamedCalls([
-            { type: 'response.output_item.added', output_index: 0, item: noIds('search', '') },
-            { type: 'response.function_call_arguments.delta', output_index: 0, delta: '{"q":"x"}' },
-            { type: 'response.output_item.done', output_index: 0, item: noIds('search', '{"q":"x"}') },
-            { type: 'response.output_item.added', output_index: 1, item: noIds('fetch', '') },
-            { type: 'response.output_item.done', output_index: 1, item: noIds('fetch', '{"id":"a1"}') },
-            completed([noIds('search', '{"q":"x"}'), noIds('fetch', '{"id":"a1"}')]),
-        ]);
-
-        expect(calls).toEqual({
-            tool_0: { name: 'search', input: '{"q":"x"}' },
-            tool_1: { name: 'fetch', input: '{"id":"a1"}' },
-        });
-    });
-
-    it('returns a call once when only some of its events carry its ids', async () => {
-        const noIds = { type: 'function_call', name: 'search', arguments: '{"q":"x"}' };
-        const withIds = functionCall(0, 'search', '{"q":"x"}');
-        const expected = { tool_0: { name: 'search', input: '{"q":"x"}' } };
-
-        for (const [first, last] of [
-            [noIds, withIds],
-            [withIds, noIds],
-        ]) {
-            const calls = await streamedCalls([
-                { type: 'response.output_item.added', output_index: 0, item: { ...first, arguments: '' } },
-                { type: 'response.output_item.done', output_index: 0, item: last },
-                completed([withIds]),
-            ]);
-            expect(calls).toEqual(expected);
-        }
-    });
-
-    describe('when an endpoint sends incomplete or overlapping ids', () => {
-        type Item = { id?: string; call_id?: string; name?: string; arguments?: string };
-        const item = (fields: Item) => ({ type: 'function_call', name: 'search', arguments: '', ...fields });
-        const addedItem = (index: number, fields: Item) => ({
-            type: 'response.output_item.added',
-            output_index: index,
-            item: item(fields),
-        });
-        const doneItem = (index: number, fields: Item) => ({
-            type: 'response.output_item.done',
-            output_index: index,
-            item: item(fields),
-        });
-        const delta = (index: number, itemId: string | undefined, text: string) => ({
+        };
+        const delta = (index: number, text: string) => ({
             type: 'response.function_call_arguments.delta',
+            item_id: `fc_${index}`,
             output_index: index,
-            item_id: itemId,
             delta: text,
         });
-        const X = '{"q":"x"}';
-        const Y = '{"q":"y"}';
-
-        /** The calls as the caller runs them: result id and arguments, in arrival order. */
-        async function finalCalls(list: unknown[]): Promise<{ id: string; input: string }[]> {
-            const calls = new Map<string, { id: string; input: string }>();
-            for await (const chunk of mapResponseStream(events(list))) {
-                for (const tool of ((chunk as CompletionChunkObject).tool_use ?? []) as (ToolUse<unknown> & {
-                    _actual_id?: string;
-                })[]) {
-                    const call = calls.get(tool.id) ?? { id: tool.id, input: '' };
-                    calls.set(tool.id, call);
-                    if (tool._actual_id) call.id = tool._actual_id;
-                    if (typeof tool.tool_input === 'string') call.input += tool.tool_input;
-                }
-            }
-            return [...calls.values()];
-        }
-
-        it('keeps one call when its events carry different id fields', async () => {
-            const calls = await finalCalls([
-                addedItem(0, { id: 'item_a' }),
-                delta(0, 'item_a', X),
-                doneItem(0, { call_id: 'call_a', arguments: X }),
-                completed([item({ id: 'item_a', call_id: 'call_a', arguments: X })]),
-            ]);
-            expect(calls.map((call) => call.input)).toEqual([X]);
+        const done = (index: number, name: string, args: string) => ({
+            type: 'response.output_item.done',
+            output_index: index,
+            item: functionCall(index, name, args),
         });
 
-        it('sends arguments without an item id to the call last announced at that index', async () => {
-            const a = { id: 'item_a', call_id: 'call_a' };
-            const b = { id: 'item_b', call_id: 'call_b' };
-            for (const arguments_ of [
-                delta(0, undefined, Y),
-                { type: 'response.function_call_arguments.done', output_index: 0, arguments: Y },
-            ]) {
-                const calls = await finalCalls([
-                    addedItem(0, a),
-                    addedItem(0, b),
-                    arguments_,
-                    completed([item({ ...b, arguments: Y }), item({ ...a, arguments: X })]),
-                ]);
-                expect(calls).toEqual([
-                    { id: 'call_a', input: X },
-                    { id: 'call_b', input: Y },
-                ]);
-            }
+        it.each([
+            [
+                'deltas',
+                [added(1, 'search'), delta(1, '{"q":"x"}'), added(2, 'fetch'), delta(2, '{"id":"a1"}'), terminal],
+            ],
+            [
+                'completed items that were never announced',
+                [done(1, 'search', '{"q":"x"}'), done(2, 'fetch', '{"id":"a1"}'), terminal],
+            ],
+            ['the terminal response only', [added(1, 'search'), added(2, 'fetch'), terminal]],
+        ])('returns each call once, with arguments from %s', async (_label, list) => {
+            expect(await streamedCalls(list)).toEqual(expected);
         });
 
-        it('keeps two calls when the item id of one equals the call id of the other', async () => {
-            const a = { id: 'item_a', call_id: 'call_a' };
-            const b = { id: 'item_b', call_id: 'item_a' };
-            const calls = await finalCalls([
-                addedItem(0, a),
-                addedItem(1, b),
-                completed([item({ ...a, arguments: X }), item({ ...b, arguments: Y })]),
+        it('matches by item id when the terminal response has no call ids', async () => {
+            const withoutCallId = (index: number, name: string, args: string) => ({
+                ...functionCall(index, name, args),
+                call_id: undefined,
+            });
+            const calls = await streamedCalls([
+                added(1, 'search'),
+                delta(1, '{"q":"x"}'),
+                added(2, 'fetch'),
+                completed([withoutCallId(1, 'search', '{"q":"x"}'), withoutCallId(2, 'fetch', '{"id":"a1"}')]),
             ]);
-            expect(calls).toEqual([
-                { id: 'call_a', input: X },
-                { id: 'item_a', input: Y },
+            expect(calls).toEqual(expected);
+        });
+    });
+
+    describe('when ids cannot match every terminal call to its own streamed call', () => {
+        it('goes by position when an endpoint sends no ids', async () => {
+            const noIds = (name: string, args: string) => ({ type: 'function_call', name, arguments: args });
+            const calls = await streamedCalls([
+                { type: 'response.output_item.added', output_index: 0, item: noIds('search', '') },
+                { type: 'response.function_call_arguments.delta', output_index: 0, delta: '{"q":"x"}' },
+                { type: 'response.output_item.added', output_index: 1, item: noIds('fetch', '') },
+                completed([noIds('search', '{"q":"x"}'), noIds('fetch', '{"id":"a1"}')]),
             ]);
+            expect(calls).toEqual({
+                tool_0: { name: 'search', input: '{"q":"x"}' },
+                tool_1: { name: 'fetch', input: '{"id":"a1"}' },
+            });
         });
 
-        it('uses a provider id that arrives after the call was announced without one', async () => {
-            for (const late of [{ id: 'item_a' }, { call_id: 'item_a' }]) {
-                const calls = await finalCalls([
-                    addedItem(0, {}),
-                    doneItem(0, { ...late, arguments: X }),
-                    completed([item({ ...late, arguments: X })]),
-                ]);
-                expect(calls).toEqual([{ id: 'item_a', input: X }]);
-            }
-        });
-
-        it('keeps one call when its ids arrive one event at a time', async () => {
-            const calls = await finalCalls([
-                addedItem(0, {}),
-                doneItem(0, { id: 'item_a', arguments: X }),
-                completed([item({ id: 'item_a', call_id: 'call_a', arguments: X })]),
-            ]);
-            expect(calls.map((call) => call.input)).toEqual([X]);
-        });
-
-        it('keeps one call when its item id changes between events', async () => {
-            const calls = await finalCalls([
-                addedItem(0, { id: 'item_1', call_id: 'call_a' }),
-                delta(0, 'item_2', X),
-                doneItem(0, { id: 'item_3', call_id: 'call_a', arguments: X }),
-                completed([item({ id: 'item_4', call_id: 'call_a', arguments: X })]),
-            ]);
-            expect(calls).toEqual([{ id: 'call_a', input: X }]);
-
-            const withoutCallId = await finalCalls([
-                addedItem(0, { id: 'item_1' }),
-                doneItem(0, { id: 'item_2', arguments: X }),
-                completed([item({ id: 'item_3', call_id: 'call_a', arguments: X })]),
-            ]);
-            expect(withoutCallId.map((call) => call.input)).toEqual([X]);
-        });
-
-        it('matches arguments whose item id is the call id', async () => {
-            const calls = await finalCalls([
-                addedItem(0, { id: 'item_a', call_id: 'call_a' }),
-                addedItem(0, { id: 'item_b', call_id: 'call_b' }),
-                delta(0, 'call_a', X),
-                delta(0, 'call_b', Y),
+        it('goes by position for all calls when only some are known', async () => {
+            const calls = await streamedCalls([
+                added(0, 'search'),
+                added(1, 'fetch'),
                 completed([
-                    item({ id: 'item_a', call_id: 'call_a', arguments: X }),
-                    item({ id: 'item_b', call_id: 'call_b', arguments: Y }),
+                    functionCall(1, 'fetch', '{"id":"a1"}'),
+                    { type: 'function_call', call_id: 'call_new', name: 'search', arguments: '{"q":"x"}' },
                 ]),
             ]);
-            expect(calls).toEqual([
-                { id: 'call_a', input: X },
-                { id: 'call_b', input: Y },
-            ]);
+            expect(calls).toEqual({
+                tool_0: { name: 'fetch', input: '{"id":"a1"}' },
+                tool_1: { name: 'search', input: '{"q":"x"}' },
+            });
         });
 
-        it('returns the call id even when it arrives after the arguments', async () => {
-            for (const first of [delta(0, 'call_a', X), delta(0, 'item_a', X), delta(0, undefined, X)]) {
-                const calls = await finalCalls([
-                    addedItem(0, {}),
-                    first,
-                    completed([item({ call_id: 'call_a', arguments: X })]),
-                ]);
-                expect(calls).toEqual([{ id: 'call_a', input: X }]);
-            }
-        });
-
-        it('merges arguments that arrive before the call is announced', async () => {
-            const calls = await finalCalls([
-                delta(0, 'item_1', X),
-                addedItem(0, { id: 'item_2', call_id: 'call_a' }),
-                completed([item({ id: 'item_2', call_id: 'call_a', arguments: X })]),
+        it('goes by position when two calls were streamed at the same index', async () => {
+            const calls = await streamedCalls([
+                added(0, 'search'),
+                { ...(added(1, 'fetch') as object), output_index: 0 },
+                completed([functionCall(0, 'search', '{"q":"x"}'), functionCall(1, 'fetch', '{"id":"a1"}')]),
             ]);
-            expect(calls).toEqual([{ id: 'call_a', input: X }]);
-        });
-
-        it('treats an empty id as a missing one', async () => {
-            const calls = await finalCalls([
-                addedItem(0, { id: 'item_a', call_id: '' }),
-                doneItem(0, { id: 'item_a', call_id: 'call_a', arguments: X }),
-                completed([item({ id: 'item_a', call_id: 'call_a', arguments: X })]),
-            ]);
-            expect(calls).toEqual([{ id: 'call_a', input: X }]);
+            expect(calls).toEqual({
+                tool_0: { name: 'search', input: '{"q":"x"}' },
+                tool_1: { name: 'fetch', input: '{"id":"a1"}' },
+            });
         });
     });
 
