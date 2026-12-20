@@ -1494,59 +1494,90 @@ export function mapResponseStream(
             });
         }
     };
-    type StreamedCall = { syntheticId: string; callId: string; name: string };
-    const toolCallMetadata = new Map<string, StreamedCall>();
-    const callsByIndex = new Map<number, { call: StreamedCall; hasProviderId: boolean }>();
+    /** A streamed function call. `syntheticId` keys its chunks and never changes; the ids are learned as events carry them. */
+    type StreamedCall = {
+        syntheticId: string;
+        callId?: string;
+        itemId?: string;
+        name: string;
+        /** Whether its arguments were already yielded, from deltas or a completed event. */
+        hasArguments: boolean;
+    };
+    // An endpoint may use the same string as one call's item id and another call's `call_id`, so each has its own map.
+    const callsByCallId = new Map<string, StreamedCall>();
+    const callsByItemId = new Map<string, StreamedCall>();
+    /** The call last seen at each output index. */
+    const callsByIndex = new Map<number, StreamedCall>();
     const syntheticIds = new Set<string>();
-    // Synthetic ids of the calls whose arguments were already yielded, from deltas or a completed event.
-    const callsWithArguments = new Set<string>();
     let finalResponse: OpenAI.Responses.Response | undefined;
 
-    /**
-     * The streamed call that `item` belongs to, registered on first sight. Calls are matched by the provider's ids, not
-     * by output index: some Responses-compatible endpoints number the output of the terminal response differently from
-     * their stream events, and one call seen under two indexes would reach the caller twice with the same id. The index
-     * decides only when there are no ids to compare, because an endpoint may leave them out of some or all events.
-     */
-    const streamedCall = (item: OpenAI.Responses.ResponseFunctionToolCall, outputIndex: number): StreamedCall => {
-        const hasProviderId = Boolean(item.call_id || item.id);
-        const atIndex = callsByIndex.get(outputIndex);
-        const byItemId = item.id ? toolCallMetadata.get(item.id) : undefined;
-        // An item id also identifies the call, unless that entry already carries another call's `call_id`.
-        const known =
-            (item.call_id ? toolCallMetadata.get(item.call_id) : undefined) ??
-            (!item.call_id || byItemId?.callId === item.id ? byItemId : undefined) ??
-            (!hasProviderId || !atIndex?.hasProviderId ? atIndex?.call : undefined);
-        let syntheticId = known?.syntheticId ?? `tool_${outputIndex}`;
-        if (!known && syntheticIds.has(syntheticId)) {
-            syntheticId = `${syntheticId}_${item.call_id ?? item.id ?? syntheticIds.size}`;
+    const registerCall = (
+        known: StreamedCall | undefined,
+        ids: { callId?: string; itemId?: string; name?: string },
+        outputIndex: number,
+    ): StreamedCall => {
+        let call = known;
+        if (!call) {
+            let syntheticId = `tool_${outputIndex}`;
+            if (syntheticIds.has(syntheticId)) syntheticId = `${syntheticId}_${syntheticIds.size}`;
+            syntheticIds.add(syntheticId);
+            call = { syntheticId, name: '', hasArguments: false };
         }
-        syntheticIds.add(syntheticId);
-        const call: StreamedCall = {
-            syntheticId,
-            callId: item.call_id ?? known?.callId ?? item.id ?? syntheticId,
-            name: item.name || (known?.name ?? ''),
-        };
-        if (item.id) toolCallMetadata.set(item.id, call);
-        if (item.call_id) toolCallMetadata.set(item.call_id, call);
-        callsByIndex.set(outputIndex, {
-            call,
-            hasProviderId: hasProviderId || (known !== undefined && known === atIndex?.call && atIndex.hasProviderId),
-        });
+        call.callId = ids.callId || call.callId;
+        call.itemId = ids.itemId || call.itemId;
+        call.name = ids.name || call.name;
+        if (ids.callId) callsByCallId.set(ids.callId, call);
+        if (ids.itemId) callsByItemId.set(ids.itemId, call);
+        callsByIndex.set(outputIndex, call);
         return call;
     };
+
+    /**
+     * The call that `item` belongs to, registered on first sight. An equal `call_id` decides, then an equal item id, and
+     * the output index last: some Responses-compatible endpoints leave ids out of some events, and some number the output
+     * of the terminal response differently from their stream events. A different `call_id` always means another call. A
+     * different item id does only in the event that announces a call, because some endpoints change it between events.
+     */
+    const callOfItem = (
+        item: OpenAI.Responses.ResponseFunctionToolCall,
+        outputIndex: number,
+        announced = false,
+    ): StreamedCall => {
+        const sameCallId = (call: StreamedCall) => !item.call_id || !call.callId || item.call_id === call.callId;
+        const sameItemId = (call: StreamedCall) => !announced || !item.id || !call.itemId || item.id === call.itemId;
+        const byItemId = item.id ? callsByItemId.get(item.id) : undefined;
+        const atIndex = callsByIndex.get(outputIndex);
+        const known =
+            (item.call_id ? callsByCallId.get(item.call_id) : undefined) ??
+            (byItemId && sameCallId(byItemId) ? byItemId : undefined) ??
+            (atIndex && sameCallId(atIndex) && sameItemId(atIndex) ? atIndex : undefined);
+        return registerCall(known, { callId: item.call_id, itemId: item.id, name: item.name }, outputIndex);
+    };
+
+    /**
+     * The call that an arguments event belongs to. Such an event never starts a call, so an item id that is missing or
+     * unknown means the call last seen at that index.
+     */
+    const callOfArguments = (itemId: string | undefined, outputIndex: number): StreamedCall => {
+        const known = (itemId ? callsByItemId.get(itemId) : undefined) ?? callsByIndex.get(outputIndex);
+        return known ?? registerCall(undefined, { itemId }, outputIndex);
+    };
+
+    const toolUseChunk = (call: StreamedCall, args: string): ToolUse<unknown> & { _actual_id?: string } => ({
+        id: call.syntheticId,
+        _actual_id: call.callId ?? call.itemId ?? call.syntheticId,
+        tool_name: call.name,
+        tool_input: args,
+    });
 
     /**
      * The arguments of a completed call, unless they were already yielded for that call. Only a complete JSON object is
      * taken: a response cut off inside its last call must still leave that call without arguments, so it is dropped.
      */
-    const completedCallArguments = (
-        { syntheticId, callId, name }: StreamedCall,
-        args: string | undefined,
-    ): (ToolUse<unknown> & { _actual_id?: string }) | undefined => {
-        if (!args || callsWithArguments.has(syntheticId) || !isJSONObjectText(args)) return undefined;
-        callsWithArguments.add(syntheticId);
-        return { id: syntheticId, _actual_id: callId, tool_name: name, tool_input: args };
+    const completedCallArguments = (call: StreamedCall, args: string | undefined) => {
+        if (!args || call.hasArguments || !isJSONObjectText(args)) return undefined;
+        call.hasArguments = true;
+        return toolUseChunk(call, args);
     };
 
     return {
@@ -1560,40 +1591,24 @@ export function mapResponseStream(
                     responseId = event.response.id;
                 }
                 if (event.type === 'response.output_item.added' && event.item.type === 'function_call') {
-                    const { syntheticId, callId } = streamedCall(event.item, event.output_index);
-                    const toolUse: ToolUse<unknown> & { _actual_id?: string } = {
-                        id: syntheticId,
-                        _actual_id: callId,
-                        tool_name: event.item.name,
-                        tool_input: '',
-                    };
                     yield {
                         result: [],
-                        tool_use: [toolUse],
+                        tool_use: [toolUseChunk(callOfItem(event.item, event.output_index, true), '')],
                     } satisfies CompletionChunkObject;
                 } else if (event.type === 'response.function_call_arguments.delta') {
-                    const metadata = toolCallMetadata.get(event.item_id);
-                    const syntheticId = metadata?.syntheticId ?? `tool_${event.output_index}`;
-                    const callId = metadata?.callId ?? event.item_id;
+                    const call = callOfArguments(event.item_id, event.output_index);
                     if (event.delta) {
-                        callsWithArguments.add(syntheticId);
+                        call.hasArguments = true;
                     }
-                    const toolUse: ToolUse<unknown> & { _actual_id?: string } = {
-                        id: syntheticId,
-                        _actual_id: callId,
-                        tool_name: metadata?.name ?? '',
-                        tool_input: event.delta,
-                    };
                     yield {
                         result: [],
-                        tool_use: [toolUse],
+                        tool_use: [toolUseChunk(call, event.delta)],
                     } satisfies CompletionChunkObject;
                 } else if (event.type === 'response.function_call_arguments.done') {
                     // Some Responses-compatible endpoints send a call's arguments only in its completed events,
                     // without deltas. Without this, every such call would reach the caller with empty input.
-                    const metadata = toolCallMetadata.get(event.item_id);
                     const toolUse = completedCallArguments(
-                        metadata ?? { syntheticId: `tool_${event.output_index}`, callId: event.item_id, name: '' },
+                        callOfArguments(event.item_id, event.output_index),
                         event.arguments,
                     );
                     if (toolUse) {
@@ -1601,7 +1616,7 @@ export function mapResponseStream(
                     }
                 } else if (event.type === 'response.output_item.done' && event.item.type === 'function_call') {
                     const toolUse = completedCallArguments(
-                        streamedCall(event.item, event.output_index),
+                        callOfItem(event.item, event.output_index),
                         event.item.arguments,
                     );
                     if (toolUse) {
@@ -1663,7 +1678,7 @@ export function mapResponseStream(
                     }
                     const missedArguments = event.response.output.flatMap((item, index) => {
                         if (item.type !== 'function_call') return [];
-                        const toolUse = completedCallArguments(streamedCall(item, index), item.arguments);
+                        const toolUse = completedCallArguments(callOfItem(item, index), item.arguments);
                         return toolUse ? [toolUse] : [];
                     });
                     if (missedArguments.length > 0) {
