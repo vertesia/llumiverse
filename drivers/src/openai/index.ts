@@ -1490,6 +1490,9 @@ export function mapResponseStream(
     const toolCallMetadata = new Map<string, { syntheticId: string; callId?: string; name?: string }>();
     // Synthetic ids of the calls whose arguments were already yielded, from deltas or a completed event.
     const callsWithArguments = new Set<string>();
+    // Where each call was streamed. Some Responses-compatible endpoints number the terminal response differently, and a
+    // call read by its position there would be returned twice.
+    const syntheticIdByCallId = new Map<string, string>();
     let finalResponse: OpenAI.Responses.Response | undefined;
 
     /**
@@ -1520,6 +1523,7 @@ export function mapResponseStream(
                 if (event.type === 'response.output_item.added' && event.item.type === 'function_call') {
                     const syntheticId = `tool_${event.output_index}`;
                     const callId = event.item.call_id ?? event.item.id;
+                    if (event.item.call_id) syntheticIdByCallId.set(event.item.call_id, syntheticId);
                     const metadata = { syntheticId, callId, name: event.item.name };
                     if (event.item.id) {
                         toolCallMetadata.set(event.item.id, metadata);
@@ -1577,6 +1581,7 @@ export function mapResponseStream(
                         event.item.arguments,
                     );
                     if (toolUse) {
+                        if (event.item.call_id) syntheticIdByCallId.set(event.item.call_id, syntheticId);
                         yield { result: [], tool_use: [toolUse] } satisfies CompletionChunkObject;
                     }
                 } else if (event.type === 'response.output_item.done' && event.item.type === 'image_generation_call') {
@@ -1636,7 +1641,7 @@ export function mapResponseStream(
                     const missedArguments = event.response.output.flatMap((item, index) => {
                         if (item.type !== 'function_call') return [];
                         const toolUse = completedCallArguments(
-                            `tool_${index}`,
+                            syntheticIdByCallId.get(item.call_id) ?? `tool_${index}`,
                             item.call_id ?? item.id ?? `tool_${index}`,
                             item.name,
                             item.arguments,
