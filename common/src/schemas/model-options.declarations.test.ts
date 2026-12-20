@@ -1,18 +1,24 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-const tsc = join(dirname(createRequire(import.meta.url).resolve('typescript/package.json')), 'bin', 'tsc');
+const require = createRequire(import.meta.url);
+const tsc = join(dirname(require.resolve('typescript/package.json')), 'bin', 'tsc');
+const zod = dirname(require.resolve('zod/package.json'));
 const schemaModule = fileURLToPath(new URL('./model-options.js', import.meta.url));
 
 /** Emits the declaration a downstream package would publish for `source`, which imports this module. */
 function emitDeclaration(source: string): string {
     const dir = mkdtempSync(join(tmpdir(), 'model-options-dts-'));
     try {
+        // The declaration names Zod types, which tsc only accepts from a package that can import zod itself.
+        writeFileSync(join(dir, 'package.json'), JSON.stringify({ type: 'module', dependencies: { zod: '*' } }));
+        mkdirSync(join(dir, 'node_modules'));
+        symlinkSync(zod, join(dir, 'node_modules', 'zod'), 'junction');
         const consumer = join(dir, 'consumer.ts');
         writeFileSync(consumer, source);
         execFileSync(process.execPath, [
