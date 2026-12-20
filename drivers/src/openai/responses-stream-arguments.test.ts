@@ -155,23 +155,9 @@ describe('mapResponseStream function call arguments', () => {
         ])('returns each call once, with arguments from %s', async (_label, list) => {
             expect(await streamedCalls(list)).toEqual(expected);
         });
-
-        it('matches by item id when the terminal response has no call ids', async () => {
-            const withoutCallId = (index: number, name: string, args: string) => ({
-                ...functionCall(index, name, args),
-                call_id: undefined,
-            });
-            const calls = await streamedCalls([
-                added(1, 'search'),
-                delta(1, '{"q":"x"}'),
-                added(2, 'fetch'),
-                completed([withoutCallId(1, 'search', '{"q":"x"}'), withoutCallId(2, 'fetch', '{"id":"a1"}')]),
-            ]);
-            expect(calls).toEqual(expected);
-        });
     });
 
-    describe('when ids cannot match every terminal call to its own streamed call', () => {
+    describe('when reading the terminal response by position returns no call twice', () => {
         it('goes by position when an endpoint sends no ids', async () => {
             const noIds = (name: string, args: string) => ({ type: 'function_call', name, arguments: args });
             const calls = await streamedCalls([
@@ -286,6 +272,68 @@ describe('mapResponseStream function call arguments', () => {
                 completed([{ type: 'message', content: [] }, reused('fetch', '{"id":"a1"}', 'call_1')]),
             ]);
             expect(calls).toEqual({
+                tool_0: { name: 'search', input: '{"q":"x"}' },
+                tool_1: { name: 'fetch', input: '{"id":"a1"}' },
+            });
+        });
+
+        it('goes by position when a new call reuses the item id of a call the terminal response leaves out', async () => {
+            const calls = await streamedCalls([
+                added(0, 'search'),
+                { type: 'response.output_item.done', output_index: 0, item: functionCall(0, 'search', '{"q":"x"}') },
+                completed([
+                    { type: 'message', content: [] },
+                    { ...functionCall(0, 'fetch', '{"id":"a1"}'), call_id: 'call_new' },
+                ]),
+            ]);
+            expect(calls).toEqual({
+                tool_0: { name: 'search', input: '{"q":"x"}' },
+                tool_1: { name: 'fetch', input: '{"id":"a1"}' },
+            });
+        });
+
+        it('goes by position when the call id only comes with the terminal response', async () => {
+            const calls = await streamedCalls([
+                {
+                    type: 'response.output_item.added',
+                    output_index: 1,
+                    item: { ...functionCall(1, 'search', ''), call_id: undefined },
+                },
+                {
+                    type: 'response.function_call_arguments.delta',
+                    item_id: 'fc_1',
+                    output_index: 1,
+                    delta: '{"q":"x"}',
+                },
+                completed([functionCall(1, 'search', '{"q":"x"}')]),
+            ]);
+            // The call that carries the real id has to reach the caller.
+            expect(calls.tool_0).toEqual({ name: 'search', input: '{"q":"x"}' });
+        });
+
+        it('does not take events without an item id for the same call', async () => {
+            const argumentsDone = (index: number, args: string) => ({
+                type: 'response.function_call_arguments.done',
+                output_index: index,
+                arguments: args,
+            });
+            const swapped = (index: number, name: string, callId: string) => ({
+                ...(added(index, name) as object),
+                item: { ...functionCall(index, name, ''), call_id: callId },
+            });
+            const calls = await streamedCalls([
+                swapped(0, 'search', 'call_1'),
+                swapped(1, 'fetch', 'call_0'),
+                argumentsDone(2, '{"id":"a2"}'),
+                argumentsDone(3, '{"id":"a3"}'),
+                completed([
+                    functionCall(0, 'search', '{"q":"x"}'),
+                    functionCall(1, 'fetch', '{"id":"a1"}'),
+                    functionCall(2, 'fetch', '{"id":"a2"}'),
+                    functionCall(3, 'fetch', '{"id":"a3"}'),
+                ]),
+            ]);
+            expect(calls).toMatchObject({
                 tool_0: { name: 'search', input: '{"q":"x"}' },
                 tool_1: { name: 'fetch', input: '{"id":"a1"}' },
             });

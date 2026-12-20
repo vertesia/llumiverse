@@ -1490,43 +1490,30 @@ export function mapResponseStream(
     const toolCallMetadata = new Map<string, { syntheticId: string; callId?: string; name?: string }>();
     // Synthetic ids of the calls whose arguments were already yielded, from deltas or a completed event.
     const callsWithArguments = new Set<string>();
-    const announcedCalls = new Set<string>();
-    // The synthetic id under which each call reached the caller. An endpoint may use the same string as one call's item
-    // id and another call's `call_id`, so the two are kept apart.
-    const syntheticIdByCallId = new Map<string, string>();
-    const syntheticIdByItemId = new Map<string, string>();
+    // The provider's id of each call that reached the caller, by synthetic id. The latest one counts, as for the caller.
+    const providerIds = new Map<string, string>();
     let finalResponse: OpenAI.Responses.Response | undefined;
 
-    const rememberSyntheticId = (item: OpenAI.Responses.ResponseFunctionToolCall, outputIndex: number) => {
-        const syntheticId = `tool_${outputIndex}`;
-        if (item.call_id && !syntheticIdByCallId.has(item.call_id)) syntheticIdByCallId.set(item.call_id, syntheticId);
-        if (item.id && !syntheticIdByItemId.has(item.id)) syntheticIdByItemId.set(item.id, syntheticId);
-    };
-
     /**
-     * The synthetic id of each item in the terminal response. Some Responses-compatible endpoints number that output
-     * differently from their stream events, and a call read by position would then reach the caller a second time. That
-     * takes a position at which no call was streamed, so only then are the provider's ids used, and only when they lead
-     * every call to a different streamed call. Otherwise every item keeps its position.
+     * The synthetic id of each item in the terminal response: its position, unless that would return a call twice. Some
+     * Responses-compatible endpoints number that output differently from their stream events, so a call read by position
+     * can reach the caller again under the same provider id, which fails the turn. Only then are calls matched by that id.
      */
     const terminalSyntheticIds = (output: OpenAI.Responses.ResponseOutputItem[]): string[] => {
         const byPosition = output.map((_item, index) => `tool_${index}`);
-        const wasStreamed = (syntheticId: string) =>
-            announcedCalls.has(syntheticId) || callsWithArguments.has(syntheticId);
-        if (output.every((item, index) => item.type !== 'function_call' || wasStreamed(byPosition[index]))) {
-            return byPosition;
-        }
-        const byProviderId = new Map<number, string>();
+        const idsByPosition = new Map(providerIds);
         for (const [index, item] of output.entries()) {
-            if (item.type !== 'function_call') continue;
-            const byCallId = syntheticIdByCallId.get(item.call_id);
-            const byItemId = syntheticIdByItemId.get(item.id ?? '');
-            const syntheticId = byCallId ?? byItemId;
-            if (!syntheticId || (byItemId && byItemId !== syntheticId)) return byPosition;
-            byProviderId.set(index, syntheticId);
+            if (item.type !== 'function_call' || callsWithArguments.has(byPosition[index])) continue;
+            if (isJSONObjectText(item.arguments)) {
+                idsByPosition.set(byPosition[index], item.call_id ?? item.id ?? byPosition[index]);
+            }
         }
-        if (new Set(byProviderId.values()).size < byProviderId.size) return byPosition;
-        return byPosition.map((syntheticId, index) => byProviderId.get(index) ?? syntheticId);
+        if (new Set(idsByPosition.values()).size === idsByPosition.size) return byPosition;
+        const streamed = new Map([...providerIds].map(([syntheticId, providerId]) => [providerId, syntheticId]));
+        return output.map((item, index) => {
+            const providerId = item.type === 'function_call' ? (item.call_id ?? item.id) : undefined;
+            return (providerId && streamed.get(providerId)) || byPosition[index];
+        });
     };
 
     /**
@@ -1541,6 +1528,8 @@ export function mapResponseStream(
     ): (ToolUse<unknown> & { _actual_id?: string }) | undefined => {
         if (!args || callsWithArguments.has(syntheticId) || !isJSONObjectText(args)) return undefined;
         callsWithArguments.add(syntheticId);
+        // An endpoint may leave out the event's `item_id`, whatever its type says.
+        if (callId) providerIds.set(syntheticId, callId);
         return { id: syntheticId, _actual_id: callId, tool_name: name, tool_input: args };
     };
 
@@ -1555,10 +1544,9 @@ export function mapResponseStream(
                     responseId = event.response.id;
                 }
                 if (event.type === 'response.output_item.added' && event.item.type === 'function_call') {
-                    rememberSyntheticId(event.item, event.output_index);
                     const syntheticId = `tool_${event.output_index}`;
-                    announcedCalls.add(syntheticId);
                     const callId = event.item.call_id ?? event.item.id;
+                    if (callId) providerIds.set(syntheticId, callId);
                     const metadata = { syntheticId, callId, name: event.item.name };
                     if (event.item.id) {
                         toolCallMetadata.set(event.item.id, metadata);
@@ -1580,6 +1568,7 @@ export function mapResponseStream(
                     const metadata = toolCallMetadata.get(event.item_id);
                     const syntheticId = metadata?.syntheticId ?? `tool_${event.output_index}`;
                     const callId = metadata?.callId ?? event.item_id;
+                    if (callId) providerIds.set(syntheticId, callId);
                     if (event.delta) {
                         callsWithArguments.add(syntheticId);
                     }
@@ -1615,9 +1604,6 @@ export function mapResponseStream(
                         event.item.name,
                         event.item.arguments,
                     );
-                    if (announcedCalls.has(syntheticId) || toolUse) {
-                        rememberSyntheticId(event.item, event.output_index);
-                    }
                     if (toolUse) {
                         yield { result: [], tool_use: [toolUse] } satisfies CompletionChunkObject;
                     }
