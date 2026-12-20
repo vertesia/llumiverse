@@ -1497,11 +1497,17 @@ export function mapResponseStream(
     /** A streamed function call. `syntheticId` keys its chunks and never changes; the ids are learned as events carry them. */
     type StreamedCall = {
         syntheticId: string;
+        /** The output index it was first seen at. */
+        outputIndex: number;
         callId?: string;
         itemId?: string;
+        /** The id on its arguments events. It names the call until an item carries an id, but does not identify the item. */
+        argumentsId?: string;
         name: string;
         /** Whether its arguments were already yielded, from deltas or a completed event. */
         hasArguments: boolean;
+        /** The id the caller was last given for this call. */
+        yieldedId?: string;
     };
     // An endpoint may use the same string as one call's item id and another call's `call_id`, so each has its own map.
     const callsByCallId = new Map<string, StreamedCall>();
@@ -1521,7 +1527,7 @@ export function mapResponseStream(
             let syntheticId = `tool_${outputIndex}`;
             if (syntheticIds.has(syntheticId)) syntheticId = `${syntheticId}_${syntheticIds.size}`;
             syntheticIds.add(syntheticId);
-            call = { syntheticId, name: '', hasArguments: false };
+            call = { syntheticId, outputIndex, name: '', hasArguments: false };
         }
         call.callId = ids.callId || call.callId;
         call.itemId = ids.itemId || call.itemId;
@@ -1555,27 +1561,38 @@ export function mapResponseStream(
     };
 
     /**
-     * The call that an arguments event belongs to. Such an event never starts a call, so an item id that is missing or
-     * unknown means the call last seen at that index.
+     * The call that an arguments event belongs to. Some endpoints put the `call_id` in its `item_id`, which is
+     * trusted first for a call at the same index, since it can also be the item id of a call announced without one. Such
+     * an event never starts a call, so an id that is missing or unknown means the call last seen at that index.
      */
     const callOfArguments = (itemId: string | undefined, outputIndex: number): StreamedCall => {
-        const known = (itemId ? callsByItemId.get(itemId) : undefined) ?? callsByIndex.get(outputIndex);
-        return known ?? registerCall(undefined, { itemId }, outputIndex);
+        const byItemId = itemId ? callsByItemId.get(itemId) : undefined;
+        const byCallId = itemId ? callsByCallId.get(itemId) : undefined;
+        const call =
+            byItemId ??
+            (byCallId?.outputIndex === outputIndex ? byCallId : undefined) ??
+            callsByIndex.get(outputIndex) ??
+            byCallId ??
+            registerCall(undefined, {}, outputIndex);
+        call.argumentsId ||= itemId;
+        return call;
     };
 
-    const toolUseChunk = (call: StreamedCall, args: string): ToolUse<unknown> & { _actual_id?: string } => ({
-        id: call.syntheticId,
-        _actual_id: call.callId ?? call.itemId ?? call.syntheticId,
-        tool_name: call.name,
-        tool_input: args,
-    });
+    const toolUseChunk = (call: StreamedCall, args: string): ToolUse<unknown> & { _actual_id?: string } => {
+        call.yieldedId = call.callId || call.itemId || call.argumentsId || call.syntheticId;
+        return { id: call.syntheticId, _actual_id: call.yieldedId, tool_name: call.name, tool_input: args };
+    };
 
     /**
      * The arguments of a completed call, unless they were already yielded for that call. Only a complete JSON object is
      * taken: a response cut off inside its last call must still leave that call without arguments, so it is dropped.
+     * A call that was yielded before its `call_id` was known is yielded again with no arguments, to correct its id.
      */
     const completedCallArguments = (call: StreamedCall, args: string | undefined) => {
-        if (!args || call.hasArguments || !isJSONObjectText(args)) return undefined;
+        if (!args || call.hasArguments || !isJSONObjectText(args)) {
+            const hasLateCallId = call.yieldedId && call.callId && call.yieldedId !== call.callId;
+            return hasLateCallId ? toolUseChunk(call, '') : undefined;
+        }
         call.hasArguments = true;
         return toolUseChunk(call, args);
     };

@@ -329,6 +329,43 @@ describe('mapResponseStream function call arguments', () => {
             expect(withoutCallId.map((call) => call.input)).toEqual([X]);
         });
 
+        it('matches arguments whose item id is the call id', async () => {
+            const calls = await finalCalls([
+                addedItem(0, { id: 'item_a', call_id: 'call_a' }),
+                addedItem(0, { id: 'item_b', call_id: 'call_b' }),
+                delta(0, 'call_a', X),
+                delta(0, 'call_b', Y),
+                completed([
+                    item({ id: 'item_a', call_id: 'call_a', arguments: X }),
+                    item({ id: 'item_b', call_id: 'call_b', arguments: Y }),
+                ]),
+            ]);
+            expect(calls).toEqual([
+                { id: 'call_a', input: X },
+                { id: 'call_b', input: Y },
+            ]);
+        });
+
+        it('returns the call id even when it arrives after the arguments', async () => {
+            for (const first of [delta(0, 'call_a', X), delta(0, 'item_a', X), delta(0, undefined, X)]) {
+                const calls = await finalCalls([
+                    addedItem(0, {}),
+                    first,
+                    completed([item({ call_id: 'call_a', arguments: X })]),
+                ]);
+                expect(calls).toEqual([{ id: 'call_a', input: X }]);
+            }
+        });
+
+        it('merges arguments that arrive before the call is announced', async () => {
+            const calls = await finalCalls([
+                delta(0, 'item_1', X),
+                addedItem(0, { id: 'item_2', call_id: 'call_a' }),
+                completed([item({ id: 'item_2', call_id: 'call_a', arguments: X })]),
+            ]);
+            expect(calls).toEqual([{ id: 'call_a', input: X }]);
+        });
+
         it('treats an empty id as a missing one', async () => {
             const calls = await finalCalls([
                 addedItem(0, { id: 'item_a', call_id: '' }),
