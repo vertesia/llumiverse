@@ -123,6 +123,57 @@ describe('mapResponseStream function call arguments', () => {
         expect(tools.at(-1)).toMatchObject({ id: 'tool_0', _actual_id: 'call_0', tool_input: '{"q":"x"}' });
     });
 
+    describe('when the terminal response is numbered differently from the stream', () => {
+        // The stream counts a leading message as output 0; the terminal response leaves it out.
+        const terminal = completed([functionCall(1, 'search', '{"q":"x"}'), functionCall(2, 'fetch', '{"id":"a1"}')]);
+        const expected = {
+            tool_1: { name: 'search', input: '{"q":"x"}' },
+            tool_2: { name: 'fetch', input: '{"id":"a1"}' },
+        };
+        const delta = (index: number, text: string) => ({
+            type: 'response.function_call_arguments.delta',
+            item_id: `fc_${index}`,
+            output_index: index,
+            delta: text,
+        });
+        const done = (index: number, name: string, args: string) => ({
+            type: 'response.output_item.done',
+            output_index: index,
+            item: functionCall(index, name, args),
+        });
+
+        it.each([
+            [
+                'deltas',
+                [added(1, 'search'), delta(1, '{"q":"x"}'), added(2, 'fetch'), delta(2, '{"id":"a1"}'), terminal],
+            ],
+            [
+                'completed items that were never announced',
+                [done(1, 'search', '{"q":"x"}'), done(2, 'fetch', '{"id":"a1"}'), terminal],
+            ],
+            ['the terminal response only', [added(1, 'search'), added(2, 'fetch'), terminal]],
+        ])('returns each call once, with arguments from %s', async (_label, list) => {
+            expect(await streamedCalls(list)).toEqual(expected);
+        });
+
+        it('returns each call once when the stream numbers calls from 1 and the response counts reasoning too', async () => {
+            // LiteLLM did this until late 2026: it reserved output 0 for the message, whatever else the response held.
+            const calls = await streamedCalls([
+                added(1, 'search'),
+                delta(1, '{"q":"x"}'),
+                added(2, 'fetch'),
+                delta(2, '{"id":"a1"}'),
+                completed([
+                    { type: 'reasoning', id: 'rs_1', summary: [] },
+                    { type: 'message', content: [] },
+                    functionCall(1, 'search', '{"q":"x"}'),
+                    functionCall(2, 'fetch', '{"id":"a1"}'),
+                ]),
+            ]);
+            expect(calls).toEqual(expected);
+        });
+    });
+
     it('leaves a cut-off call without arguments when the response stopped inside it', async () => {
         const inputs: Record<string, string> = {};
         const stream = mapResponseStream(
