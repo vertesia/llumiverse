@@ -86,6 +86,20 @@ describe('Gemini decision input', () => {
         ]);
     });
 
+    it('takes the type the source resolves when its stream opens', async () => {
+        const download = source('image/png', 'pdf', 'scan.png');
+        const getStream = download.getStream;
+        download.getStream = async () => {
+            (download as { mime_type: string }).mime_type = 'application/pdf';
+            return getStream();
+        };
+        const input = await toGeminiDecisionInput(
+            [{ role: PromptRole.user, content: '', files: [download] }],
+            'gemini-decision-2',
+        );
+        expect(input).toEqual([{ type: 'document', data: base64('pdf'), mime_type: 'application/pdf' }]);
+    });
+
     it('stops reading media past the inline limit for one request', async () => {
         const chunk = new Uint8Array(60_000_000);
         const big = (name: string): DataSource => ({
@@ -234,6 +248,15 @@ describe('Gemini decision answers', () => {
         );
         expect(result.answers).toEqual([{ type: 'boolean', name: 'is_invoice', probability: 0.2 }]);
         expect(result.token_usage).toBeUndefined();
+    });
+
+    it('does not read an answer from the prototype for a question named like an Object member', () => {
+        const result = fromGeminiDecision(
+            { answers: {} },
+            [{ type: 'boolean', name: 'constructor', instructions: 'Is it?' }],
+            'gemini-decision-2',
+        );
+        expect(result.answers).toEqual([]);
     });
 });
 

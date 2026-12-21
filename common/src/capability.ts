@@ -112,6 +112,10 @@ export function supportsDecisions(model: string, provider: Providers | string): 
         return !!match && Number(match[1]) >= 6;
     }
     if (provider === 'vertexai') {
+        // Decisions are served at the global location only: a model ID that names another location cannot run one.
+        const segments = model.split('/');
+        const locationIndex = segments.indexOf('locations');
+        if (locationIndex >= 0 && segments[locationIndex + 1] !== 'global') return false;
         const match = /^gemini-decision-(\d+)$/.exec(name);
         return !!match && Number(match[1]) >= 2;
     }

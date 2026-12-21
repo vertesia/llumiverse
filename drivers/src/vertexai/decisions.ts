@@ -49,12 +49,14 @@ async function fileToDecisionInput(
     model: string,
     budget: InlineMediaBudget,
 ): Promise<GeminiDecisionInput> {
+    // Opening the stream can resolve the type (a download's Content-Type), so the type is read after it.
+    const source = await file.getStream();
     const mimeType = file.mime_type;
     // Every file goes inline, so the regular Gemini path's per-file and per-request inline limits apply.
-    const read = async () => boundedInlineStream(await file.getStream(), file.name, budget);
+    const read = () => boundedInlineStream(source, file.name, budget);
     if (mimeType?.startsWith('text/')) {
         // Gemini joins adjacent text blocks with no separator, so a file ends with one like prompt text does.
-        return { type: 'text', text: `${await readStreamAsString(await read())}\n\n` };
+        return { type: 'text', text: `${await readStreamAsString(read())}\n\n` };
     }
     const kind =
         !mimeType || mimeType.startsWith('image/')
@@ -66,8 +68,11 @@ async function fileToDecisionInput(
                 : mimeType.startsWith('video/')
                   ? 'video'
                   : undefined;
-    if (!kind) throw unsupportedInput(model, `'${mimeType}' input (${file.name ?? 'unnamed file'})`);
-    const data = await readStreamAsBase64(await read());
+    if (!kind) {
+        await source.cancel().catch(() => undefined);
+        throw unsupportedInput(model, `'${mimeType}' input (${file.name ?? 'unnamed file'})`);
+    }
+    const data = await readStreamAsBase64(read());
     // The SDK types each kind's mime_type as a closed union; the provider validates the value.
     return { type: kind, data, mime_type: mimeType || 'image/jpeg' } as GeminiDecisionInput;
 }
@@ -146,7 +151,11 @@ export function fromGeminiDecision(
             answers.push({ type: 'refusal', name: question.name });
             continue;
         }
-        const answer = response.answers?.[question.name];
+        // An own property only: a question named like an Object member (`constructor`) must not read the prototype.
+        const answer =
+            response.answers && Object.hasOwn(response.answers, question.name)
+                ? response.answers[question.name]
+                : undefined;
         if (answer) answers.push(fromGeminiAnswer(answer, question));
     }
     const usage = response.usage;

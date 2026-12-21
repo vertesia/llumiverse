@@ -194,6 +194,9 @@ describe('decision support', () => {
         ['gemini-decision-2', true],
         ['publishers/google/models/gemini-decision-2', true],
         ['locations/global/publishers/google/models/gemini-decision-3', true],
+        // Decisions are served at the global location only.
+        ['locations/europe-west4/gemini-decision-2', false],
+        ['projects/p/locations/us-central1/publishers/google/models/gemini-decision-2', false],
         ['gemini-decision-1', false],
         ['gemini-decision-2-preview', false],
         ['gemini-4-flash', false],
