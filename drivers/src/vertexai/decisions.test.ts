@@ -1,6 +1,6 @@
 import type { Decisions } from '@google/genai';
 import { type DataSource, DECISION_INPUT_NOT_SUPPORTED, LlumiverseError, PromptRole } from '@llumiverse/common';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
     buildGeminiDecisionRequest,
     fromGeminiDecision,
@@ -8,6 +8,7 @@ import {
     toGeminiDecisionModel,
     toGeminiDecisionQuestions,
 } from './decisions.js';
+import { VertexAIDriver } from './index.js';
 
 function source(mime_type: string, text: string, name = 'file'): DataSource {
     return {
@@ -68,7 +69,7 @@ describe('Gemini decision input', () => {
             { type: 'document', data: base64('pdf'), mime_type: 'application/pdf' },
             { type: 'audio', data: base64('mp3'), mime_type: 'audio/mpeg' },
             { type: 'video', data: base64('mp4'), mime_type: 'video/mp4' },
-            { type: 'text', text: 'plain text' },
+            { type: 'text', text: 'plain text\n\n' },
             { type: 'image', data: base64('unknown'), mime_type: 'image/jpeg' },
             { type: 'text', text: 'Which type?\n\n' },
         ]);
@@ -213,5 +214,58 @@ describe('Gemini decision answers', () => {
         );
         expect(result.answers).toEqual([{ type: 'boolean', name: 'is_invoice', probability: 0.2 }]);
         expect(result.token_usage).toBeUndefined();
+    });
+});
+
+describe('Gemini decision calls', () => {
+    const options = { input: [{ role: PromptRole.user, content: 'An invoice' }], questions: [] };
+
+    /** A driver whose decisions client records the request options instead of calling Vertex. */
+    function driver(region: string, httpTimeout?: { headersTimeout: number; bodyTimeout: number }) {
+        const vertex = new VertexAIDriver({ project: 'test', region, ...(httpTimeout ? { httpTimeout } : {}) });
+        const create = vi.fn(async (_request: unknown, _options: { fetch_options?: { signal?: AbortSignal } }) => ({
+            decisions: {},
+        }));
+        (vertex as unknown as { decisionsClient: unknown }).decisionsClient = { decisions: { create } };
+        return { vertex, create };
+    }
+
+    it('refuses a location other than global instead of sending the input there', async () => {
+        const regional = driver('us-central1');
+        await expect(regional.vertex.decide({ ...options, model: 'gemini-decision-2' })).rejects.toThrow(
+            /locations\/global\/gemini-decision-2/,
+        );
+        const named = driver('global');
+        await expect(
+            named.vertex.decide({ ...options, model: 'locations/europe-west4/gemini-decision-2' }),
+        ).rejects.toThrow(/runs in europe-west4/);
+        expect(regional.create).not.toHaveBeenCalled();
+        expect(named.create).not.toHaveBeenCalled();
+    });
+
+    it('runs at global when the model ID names it, whatever the driver region', async () => {
+        const { vertex, create } = driver('us-central1');
+        await vertex.decide({ ...options, model: 'locations/global/publishers/google/models/gemini-decision-2' });
+        expect(create.mock.calls[0][0]).toMatchObject({ model: 'gemini-decision-2' });
+    });
+
+    it('keeps the request deadline when the caller passes a signal', async () => {
+        const { vertex, create } = driver('global', { headersTimeout: 20, bodyTimeout: 20 });
+        const caller = new AbortController();
+        await vertex.decide({ ...options, model: 'gemini-decision-2' }, caller.signal);
+        const signal = create.mock.calls[0][1].fetch_options?.signal;
+        expect(signal).toBeDefined();
+        expect(signal).not.toBe(caller.signal);
+        await vi.waitFor(() => expect(signal?.aborted).toBe(true), { timeout: 1000 });
+        expect(caller.signal.aborted).toBe(false);
+    });
+
+    it('aborts the request when the caller cancels', async () => {
+        const { vertex, create } = driver('global');
+        const caller = new AbortController();
+        await vertex.decide({ ...options, model: 'gemini-decision-2' }, caller.signal);
+        const signal = create.mock.calls[0][1].fetch_options?.signal;
+        caller.abort();
+        expect(signal?.aborted).toBe(true);
     });
 });

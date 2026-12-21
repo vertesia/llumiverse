@@ -813,13 +813,29 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
      * Gemini decisions (`gemini-decision-*`), served at `projects/{project}/locations/global/decisions`. Sent for any model, so
      * the provider answers for models llumiverse does not know yet; `supportsDecisions()` describes the known ones.
      * Inputs the endpoint cannot carry fail before the request with a `DecisionInputNotSupported` error.
+     *
+     * The call runs in the location the model ID names (`locations/global/gemini-decision-2`), else the driver's
+     * region, like any other call. Decisions exist only at `global`, so any other location fails before the request
+     * rather than sending the input to a location the caller did not choose.
      */
     override async decide(options: DecisionsOptions, signal?: AbortSignal): Promise<DecisionsResult> {
+        const splits = options.model.split('/');
+        const region = splits[0] === 'locations' && splits.length >= 2 ? splits[1] : this.options.region;
+        if (region !== GEMINI_DECISIONS_REGION) {
+            throw new Error(
+                `Gemini decisions are served only at the ${GEMINI_DECISIONS_REGION} location, and model ` +
+                    `${options.model} runs in ${region}. Name the location in the model ID: ` +
+                    `locations/${GEMINI_DECISIONS_REGION}/${splits[splits.length - 1]}.`,
+            );
+        }
         const request = await buildGeminiDecisionRequest(options);
+        const timeoutMs = this.getDriverRequestTimeoutMs(options.httpTimeout);
+        // The SDK ignores timeout_ms when a signal is supplied, so the deadline joins the caller's signal.
+        const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : undefined;
         try {
             const response = await this.getDecisionsClient().decisions.create(request, {
-                timeout_ms: this.getDriverRequestTimeoutMs(options.httpTimeout),
-                ...(signal ? { fetch_options: { signal } } : {}),
+                timeout_ms: timeoutMs,
+                ...(requestSignal ? { fetch_options: { signal: requestSignal } } : {}),
             });
             return fromGeminiDecision(response, options.questions, request.model);
         } catch (error: unknown) {

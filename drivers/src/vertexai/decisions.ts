@@ -46,7 +46,8 @@ export function toGeminiDecisionModel(model: string): string {
 async function fileToDecisionInput(file: DataSource, model: string): Promise<GeminiDecisionInput> {
     const mimeType = file.mime_type;
     if (mimeType?.startsWith('text/')) {
-        return { type: 'text', text: await readStreamAsString(await file.getStream()) };
+        // Gemini joins adjacent text blocks with no separator, so a file ends with one like prompt text does.
+        return { type: 'text', text: `${await readStreamAsString(await file.getStream())}\n\n` };
     }
     const kind =
         !mimeType || mimeType.startsWith('image/')
