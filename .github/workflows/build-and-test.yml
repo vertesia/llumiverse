@@ -87,18 +87,30 @@ jobs:
       - name: Typecheck and functional tests
         run: pnpm typecheck:test && pnpm test:unit
 
+      # The job signs in to the development accounts. Their identities may only list and call models in the accounts that
+      # pay for the inference, and trust the jobs of the `build` environment only.
       - name: Authenticate with Google Cloud
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         id: gauth
         with:
           project_id: "dengenlabs"
-          workload_identity_provider: "projects/265888598630/locations/global/workloadIdentityPools/composable-cloud/providers/github"
+          workload_identity_provider: "projects/459890106672/locations/global/workloadIdentityPools/github-actions/providers/github"
 
-      - name: Configure AWS credentials
+      - name: Sign in to the AWS development account
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           audience: sts.amazonaws.com
-          role-to-assume: arn:aws:iam::716085231028:role/ComposablePromptExecutor
+          role-to-assume: arn:aws:iam::058264435358:role/llumiverse-ci
+          role-session-name: github-actions
+          aws-region: us-east-1
+
+      - name: Assume the Bedrock role of the AWS production account
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::381492301031:role/llumiverse-ci-bedrock
+          role-chaining: true
+          # The role's trust policy does not allow sts:TagSession, which the default session tags need.
+          role-skip-session-tagging: true
           role-session-name: github-actions
           aws-region: us-east-1
 
