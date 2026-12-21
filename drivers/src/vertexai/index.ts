@@ -5,6 +5,8 @@ import {
     type AIModel,
     type Completion,
     type CompletionResult,
+    type DecisionsOptions,
+    type DecisionsResult,
     type DriverCompletionStream,
     type EmbeddingsOptions,
     type EmbeddingsResult,
@@ -47,6 +49,12 @@ import {
     isClaudePromptCacheEnabled,
 } from '../shared/claude-messages.js';
 import { resolveModelListingMetadata } from '../shared/model-listing.js';
+import {
+    buildGeminiDecisionRequest,
+    fromGeminiDecision,
+    GEMINI_DECISIONS_REGION,
+    unsupportedDecisionLocation,
+} from './decisions.js';
 import { generateVertexAiEmbeddings } from './embeddings/embed.js';
 
 export * from './embeddings/batch.js';
@@ -123,6 +131,7 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
     googleGenAI: GoogleGenAI | undefined;
     googleGenAIRegion: string | undefined;
     googleGenAIServiceTier: string | undefined;
+    private decisionsClient: GoogleGenAI | undefined;
     modelGarden: v1beta1.ModelGardenServiceClient | undefined;
     imagenClient: PredictionServiceClient | undefined;
     predictionClient: PredictionServiceClient | undefined;
@@ -271,6 +280,15 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
         this.googleGenAIRegion = region;
         this.googleGenAIServiceTier = serviceTier;
         return this.googleGenAI;
+    }
+
+    /**
+     * Decisions are served only at the global location. A client of its own keeps them from replacing the cached
+     * regional client that `execute()` uses.
+     */
+    private getDecisionsClient(): GoogleGenAI {
+        this.decisionsClient ??= this.buildGoogleGenAIClient(GEMINI_DECISIONS_REGION);
+        return this.decisionsClient;
     }
 
     private buildGoogleGenAIClient(
@@ -794,6 +812,58 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
         const splits = _options.model.split('/');
         const modelName = trimModelName(splits[splits.length - 1]);
         return new ImagenModelDefinition(modelName).requestImageGeneration(this, _prompt, _options, signal);
+    }
+
+    /**
+     * Gemini decisions (`gemini-decision-*`), served at `projects/{project}/locations/global/decisions`. Sent for any model, so
+     * the provider answers for models llumiverse does not know yet; `supportsDecisions()` describes the known ones.
+     * Inputs the endpoint cannot carry fail before the request with a `DecisionInputNotSupported` error.
+     *
+     * The call runs in the location the model ID names (`locations/global/gemini-decision-2`), else the driver's
+     * region, like any other call. Decisions exist only at `global`, so any other location fails before the request
+     * rather than sending the input to a location the caller did not choose.
+     */
+    override async decide(options: DecisionsOptions, signal?: AbortSignal): Promise<DecisionsResult> {
+        const splits = options.model.split('/');
+        // A short ID (`locations/{location}/…`) or a full resource name (`projects/{project}/locations/{location}/…`).
+        const locationIndex = splits.indexOf('locations');
+        const region =
+            locationIndex >= 0 && locationIndex + 1 < splits.length ? splits[locationIndex + 1] : this.options.region;
+        if (region !== GEMINI_DECISIONS_REGION) throw unsupportedDecisionLocation(options.model, region);
+        const request = await buildGeminiDecisionRequest(options);
+        const timeoutMs = this.getDriverRequestTimeoutMs(options.httpTimeout);
+        // The driver owns the deadline. The SDK skips its own timeout whenever a signal is set, so a signal is always
+        // set: the caller's, joined with the deadline when there is one (a timeout of 0 disables it).
+        const signals = [signal, timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined].filter(
+            (entry): entry is AbortSignal => entry !== undefined,
+        );
+        const requestSignal = signals.length > 0 ? AbortSignal.any(signals) : new AbortController().signal;
+        // Per-call HTTP timeouts (connect, headers, body) apply through the scoped agent the driver fetch reads, as in
+        // execute(); cancellation also destroys that agent's sockets.
+        const httpScope = this.createExecutionHttpAgentScope(options, signal !== undefined);
+        const abort = () => void httpScope.abort();
+        if (signal?.aborted) abort();
+        else signal?.addEventListener('abort', abort, { once: true });
+        try {
+            const response = await httpScope.run(() =>
+                this.getDecisionsClient().decisions.create(request, {
+                    // A retry would outlast the deadline, and a failed decision is the caller's cue to fall back.
+                    retries: { strategy: 'none' },
+                    fetch_options: { signal: requestSignal },
+                }),
+            );
+            return fromGeminiDecision(response, options.questions, request.model);
+        } catch (error: unknown) {
+            if (LlumiverseError.isLlumiverseError(error)) throw error;
+            throw this.formatLlumiverseError(error, {
+                provider: this.provider,
+                model: options.model,
+                operation: 'execute',
+            });
+        } finally {
+            signal?.removeEventListener('abort', abort);
+            await httpScope.close();
+        }
     }
 
     async getGenAIModelsArray(client: GoogleGenAI): Promise<Model[]> {

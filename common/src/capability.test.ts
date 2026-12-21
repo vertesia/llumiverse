@@ -190,9 +190,24 @@ describe('decision support', () => {
         expect(supportsDecisions(model, Providers.openai)).toBe(expected);
     });
 
+    it.each([
+        ['gemini-decision-2', true],
+        ['publishers/google/models/gemini-decision-2', true],
+        ['locations/global/publishers/google/models/gemini-decision-3', true],
+        // Decisions are served at the global location only.
+        ['locations/europe-west4/gemini-decision-2', false],
+        ['projects/p/locations/us-central1/publishers/google/models/gemini-decision-2', false],
+        ['gemini-decision-1', false],
+        ['gemini-decision-2-preview', false],
+        ['gemini-4-flash', false],
+    ])('reports Vertex decisions for %s as %s', (model, expected) => {
+        expect(supportsDecisions(model, Providers.vertexai)).toBe(expected);
+    });
+
     it('is scoped to the provider that serves the endpoint', () => {
         expect(supportsDecisions('gpt-6-luna', Providers.azure_openai)).toBe(false);
         expect(supportsDecisions('openai/gpt-6-luna', Providers.openrouter)).toBe(false);
+        expect(supportsDecisions('gemini-decision-2', Providers.openai)).toBe(false);
     });
 });
 

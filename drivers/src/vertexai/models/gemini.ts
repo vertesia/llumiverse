@@ -158,7 +158,7 @@ const geminiFinishReasonHandling: Partial<Record<FinishReason, GeminiFinishReaso
  * Media too large to send inline. The caller's input is at fault, so it is reported as a non-retryable 413 rather
  * than as an unclassified failure, which callers would attribute to the provider.
  */
-class GeminiInlineMediaLimitError extends Error {
+export class GeminiInlineMediaLimitError extends Error {
     readonly status = 413;
 
     constructor(message: string) {
@@ -2146,7 +2146,7 @@ function storeSystemInConversation(conversation: unknown, system: Content | unde
  * mapping serves both a user turn and a tool result. Files already in Google Cloud Storage are
  * passed by URI; anything else is inlined as base64.
  */
-type GeminiMediaPart =
+export type GeminiMediaPart =
     | { fileData: { fileUri: string; mimeType?: string } }
     | { inlineData: { data: string; mimeType?: string } };
 
@@ -2186,12 +2186,12 @@ export function conversationInlineBytes(value: unknown, seen: Set<object> = new 
 }
 
 /** Inline bytes read so far for one request. */
-interface InlineMediaBudget {
+export interface InlineMediaBudget {
     bytes: number;
 }
 
 /** Stop reading, and cancel the source, as soon as it passes the per-file or per-request inline budget. */
-function boundedInlineStream(
+export function boundedInlineStream(
     source: ReadableStream<Uint8Array | string>,
     name: string,
     budget: InlineMediaBudget,
@@ -2230,7 +2230,16 @@ function isYouTubeVideoUrl(uri: string): boolean {
     return url.protocol === 'https:' && YOUTUBE_HOSTS.has(url.hostname);
 }
 
-async function fileToMediaPart(file: DataSource, budget: InlineMediaBudget): Promise<GeminiMediaPart> {
+/** The media type without parameters, in lower case: `application/pdf; version=1.7` is `application/pdf`. */
+export function mediaType(mimeType: string | undefined): string {
+    return (mimeType ?? '').split(';')[0].trim().toLowerCase();
+}
+
+/**
+ * A file as a Gemini media part: a Cloud Storage or YouTube URI by reference, anything else read inline within the
+ * per-file, per-request and audio limits. Also used by decisions, so both paths read files the same way.
+ */
+export async function fileToMediaPart(file: DataSource, budget: InlineMediaBudget): Promise<GeminiMediaPart> {
     const fileUri = await file.getURI();
     if (fileUri.startsWith('gs://') || fileUri.startsWith('https://storage.googleapis.com/')) {
         return { fileData: { fileUri, mimeType: file.mime_type } };
@@ -2242,11 +2251,22 @@ async function fileToMediaPart(file: DataSource, budget: InlineMediaBudget): Pro
         const mimeType = file.mime_type.startsWith('video/') ? file.mime_type : 'video/mp4';
         return { fileData: { fileUri, mimeType } };
     }
+    return inlineMediaPart(file, budget);
+}
+
+/**
+ * A file read inline within the per-file, per-request and audio limits, whatever its URI. The type is read after the
+ * stream opens, which can resolve it from a download's Content-Type, so the audio cap applies to the resolved type.
+ */
+export async function inlineMediaPart(
+    file: DataSource,
+    budget: InlineMediaBudget,
+): Promise<{ inlineData: { data: string; mimeType: string } }> {
     const source = await file.getStream();
     // Audio keeps its tighter per-file cap and still counts toward the request total.
     const data = await readStreamAsBase64(
         boundedInlineStream(
-            file.mime_type.startsWith('audio/') ? boundedAudioStream(source, 25_000_000) : source,
+            mediaType(file.mime_type).startsWith('audio/') ? boundedAudioStream(source, 25_000_000) : source,
             file.name,
             budget,
         ),
