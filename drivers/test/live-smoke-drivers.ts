@@ -185,7 +185,9 @@ if (process.env.OPENROUTER_API_KEY) {
             apiKey: process.env.OPENROUTER_API_KEY,
         }),
         // qwen/qwen3.8-flash was dropped: its upstream on OpenRouter answered 429 on most runs, outlasting the backoff.
-        models: ['minimax/minimax-m3', 'deepseek/deepseek-v4-flash', 'google/gemini-3.5-flash-lite'],
+        // deepseek/deepseek-v4-flash was replaced: it takes no effort option, so some upstreams reasoned at max effort
+        // until max_tokens cut the answer off. V4.1 Flash takes `low`, which the smoke sends.
+        models: ['minimax/minimax-m3', 'deepseek/deepseek-v4.1-flash', 'google/gemini-3.5-flash-lite'],
     });
 } else {
     console.warn('OpenRouter tests are skipped: OPENROUTER_API_KEY environment variable is not set');
