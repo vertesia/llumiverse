@@ -2230,6 +2230,11 @@ function isYouTubeVideoUrl(uri: string): boolean {
     return url.protocol === 'https:' && YOUTUBE_HOSTS.has(url.hostname);
 }
 
+/** The media type without parameters, in lower case: `application/pdf; version=1.7` is `application/pdf`. */
+export function mediaType(mimeType: string | undefined): string {
+    return (mimeType ?? '').split(';')[0].trim().toLowerCase();
+}
+
 /**
  * A file as a Gemini media part: a Cloud Storage or YouTube URI by reference, anything else read inline within the
  * per-file, per-request and audio limits. Also used by decisions, so both paths read files the same way.
@@ -2250,7 +2255,7 @@ export async function fileToMediaPart(file: DataSource, budget: InlineMediaBudge
     // Audio keeps its tighter per-file cap and still counts toward the request total.
     const data = await readStreamAsBase64(
         boundedInlineStream(
-            file.mime_type.startsWith('audio/') ? boundedAudioStream(source, 25_000_000) : source,
+            mediaType(file.mime_type).startsWith('audio/') ? boundedAudioStream(source, 25_000_000) : source,
             file.name,
             budget,
         ),

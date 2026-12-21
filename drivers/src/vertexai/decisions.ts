@@ -10,12 +10,13 @@ import {
     PromptRole,
     type PromptSegment,
 } from '@llumiverse/common';
-import { readStreamAsString } from '@llumiverse/core';
+import { readStreamAsBase64, readStreamAsString } from '@llumiverse/core';
 import {
     boundedInlineStream,
     fileToMediaPart,
     GeminiInlineMediaLimitError,
     type InlineMediaBudget,
+    mediaType,
 } from './models/gemini.js';
 
 type GeminiDecisionInput = Decisions.DecisionInputContent;
@@ -62,11 +63,6 @@ export function toGeminiDecisionModel(model: string): string {
     return model.split('/').pop() ?? model;
 }
 
-/** The media type without parameters, in lower case: `application/pdf; version=1.7` is `application/pdf`. */
-function mediaType(mimeType: string | undefined): string {
-    return (mimeType ?? '').split(';')[0].trim().toLowerCase();
-}
-
 /** The decision content block for a media type; undefined when the endpoint cannot carry it. */
 function decisionKind(type: string): 'image' | 'document' | 'audio' | 'video' | undefined {
     if (!type || type.startsWith('image/')) return 'image';
@@ -110,16 +106,26 @@ async function fileToDecisionInput(
             return textBlock(await readStreamAsString(stream).catch(oversize));
         }
         const kind = decisionKind(type);
-        if (!kind) throw unsupportedInput(model, `'${type}' input (${file.name ?? 'unnamed file'})`);
         // The SDK types each kind's mime_type as a closed union; the provider validates the value.
-        return { type: kind, uri: part.fileData.fileUri, mime_type: type || 'image/jpeg' } as GeminiDecisionInput;
+        if (kind)
+            return { type: kind, uri: part.fileData.fileUri, mime_type: type || 'image/jpeg' } as GeminiDecisionInput;
+        // A generic type (application/octet-stream) may resolve when the stream opens, from the download's
+        // Content-Type: read the file inline, within the same limits, before refusing it.
+        const data = await readStreamAsBase64(boundedInlineStream(await file.getStream(), file.name, budget)).catch(
+            oversize,
+        );
+        return inlineDecisionInput(model, file, data);
     }
-    // Read after the stream opened, which can resolve the type from a download's Content-Type.
-    const type = mediaType(part.inlineData.mimeType ?? file.mime_type);
-    if (type.startsWith('text/')) return textBlock(Buffer.from(part.inlineData.data, 'base64').toString('utf8'));
+    return inlineDecisionInput(model, file, part.inlineData.data);
+}
+
+/** An inline file as a decision block, by the type read after its stream opened (a download's Content-Type). */
+function inlineDecisionInput(model: string, file: DataSource, data: string): GeminiDecisionInput {
+    const type = mediaType(file.mime_type);
+    if (type.startsWith('text/')) return textBlock(Buffer.from(data, 'base64').toString('utf8'));
     const kind = decisionKind(type);
     if (!kind) throw unsupportedInput(model, `'${type}' input (${file.name ?? 'unnamed file'})`);
-    return { type: kind, data: part.inlineData.data, mime_type: type || 'image/jpeg' } as GeminiDecisionInput;
+    return { type: kind, data, mime_type: type || 'image/jpeg' } as GeminiDecisionInput;
 }
 
 /** Gemini joins adjacent text blocks with no separator, so each text ends with a blank line. */

@@ -132,9 +132,26 @@ describe('Gemini decision input', () => {
         expect(input).toEqual([{ type: 'document', data: base64('pdf'), mime_type: 'application/pdf' }]);
     });
 
-    it('stops reading audio past its tighter inline limit', async () => {
+    it('reads a stored file of a generic type inline, where its download resolves the type', async () => {
+        const download: DataSource = {
+            ...source('application/octet-stream', 'pdf', 'scan'),
+            getURI: async () => 'https://storage.googleapis.com/bucket/scan',
+        };
+        const getStream = download.getStream;
+        download.getStream = async () => {
+            (download as { mime_type: string }).mime_type = 'application/pdf';
+            return getStream();
+        };
+        const input = await toGeminiDecisionInput(
+            [{ role: PromptRole.user, content: '', files: [download] }],
+            'gemini-decision-2',
+        );
+        expect(input).toEqual([{ type: 'document', data: base64('pdf'), mime_type: 'application/pdf' }]);
+    });
+
+    it('stops reading audio past its tighter inline limit, whatever the case of its type', async () => {
         const audio: DataSource = {
-            ...source('audio/mpeg', '', 'call.mp3'),
+            ...source('Audio/MPEG', '', 'call.mp3'),
             getStream: async () =>
                 new ReadableStream<Uint8Array>({
                     start(controller) {
@@ -373,6 +390,15 @@ describe('Gemini decision calls', () => {
         await vertex.decide({ ...options, model: 'gemini-decision-2', httpTimeout });
         expect(scope).toHaveBeenCalledWith(expect.objectContaining({ httpTimeout }), false);
         expect(create).toHaveBeenCalledOnce();
+    });
+
+    it('adds no deadline when the timeouts are disabled', async () => {
+        const { vertex, create } = driver('global', { headersTimeout: 0, bodyTimeout: 0 });
+        const caller = new AbortController();
+        await vertex.decide({ ...options, model: 'gemini-decision-2' }, caller.signal);
+        const signal = create.mock.calls[0][1].fetch_options?.signal;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(signal?.aborted).toBe(false);
     });
 
     it('aborts the request when the caller cancels', async () => {

@@ -833,7 +833,9 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
         const request = await buildGeminiDecisionRequest(options);
         const timeoutMs = this.getDriverRequestTimeoutMs(options.httpTimeout);
         // The SDK ignores timeout_ms when a signal is supplied, so the deadline joins the caller's signal.
-        const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : undefined;
+        // A timeout of 0 disables it, so it adds no timer.
+        const requestSignal =
+            signal && timeoutMs > 0 ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : signal;
         // Per-call HTTP timeouts (connect, headers, body) apply through the scoped agent the driver fetch reads, as in
         // execute(); cancellation also destroys that agent's sockets.
         const httpScope = this.createExecutionHttpAgentScope(options, signal !== undefined);
