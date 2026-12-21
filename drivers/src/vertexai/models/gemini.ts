@@ -158,7 +158,7 @@ const geminiFinishReasonHandling: Partial<Record<FinishReason, GeminiFinishReaso
  * Media too large to send inline. The caller's input is at fault, so it is reported as a non-retryable 413 rather
  * than as an unclassified failure, which callers would attribute to the provider.
  */
-class GeminiInlineMediaLimitError extends Error {
+export class GeminiInlineMediaLimitError extends Error {
     readonly status = 413;
 
     constructor(message: string) {

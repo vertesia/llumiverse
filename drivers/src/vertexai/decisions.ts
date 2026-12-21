@@ -12,7 +12,7 @@ import {
 } from '@llumiverse/common';
 import { readStreamAsBase64, readStreamAsString } from '@llumiverse/core';
 import { boundedAudioStream } from '../shared/audio.js';
-import { boundedInlineStream, type InlineMediaBudget } from './models/gemini.js';
+import { boundedInlineStream, GeminiInlineMediaLimitError, type InlineMediaBudget } from './models/gemini.js';
 
 type GeminiDecisionInput = Decisions.DecisionInputContent;
 
@@ -77,9 +77,20 @@ async function fileToDecisionInput(
             file.name,
             budget,
         );
+    // A file over an inline limit is refused before the request, with the typed error for input the endpoint cannot
+    // carry; a download failure stays distinct.
+    const tooLarge = (error: unknown): never => {
+        if (
+            error instanceof GeminiInlineMediaLimitError ||
+            (error instanceof Error && /^Audio exceeds the \d+ byte limit$/.test(error.message))
+        ) {
+            throw unsupportedInput(model, `${file.name ?? 'an unnamed file'} inline: ${error.message}`);
+        }
+        throw error;
+    };
     if (mimeType?.startsWith('text/')) {
         // Gemini joins adjacent text blocks with no separator, so a file ends with one like prompt text does.
-        return { type: 'text', text: `${await readStreamAsString(read())}\n\n` };
+        return { type: 'text', text: `${await readStreamAsString(read()).catch(tooLarge)}\n\n` };
     }
     const kind =
         !mimeType || mimeType.startsWith('image/')
@@ -95,7 +106,7 @@ async function fileToDecisionInput(
         await source.cancel().catch(() => undefined);
         throw unsupportedInput(model, `'${mimeType}' input (${file.name ?? 'unnamed file'})`);
     }
-    const data = await readStreamAsBase64(read());
+    const data = await readStreamAsBase64(read()).catch(tooLarge);
     // The SDK types each kind's mime_type as a closed union; the provider validates the value.
     return { type: kind, data, mime_type: mimeType || 'image/jpeg' } as GeminiDecisionInput;
 }

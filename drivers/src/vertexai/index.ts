@@ -834,17 +834,21 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
         const timeoutMs = this.getDriverRequestTimeoutMs(options.httpTimeout);
         // The SDK ignores timeout_ms when a signal is supplied, so the deadline joins the caller's signal.
         const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : undefined;
+        // Per-call HTTP timeouts (connect, headers, body) apply through the scoped agent the driver fetch reads, as in
+        // execute(); cancellation also destroys that agent's sockets.
+        const httpScope = this.createExecutionHttpAgentScope(options, signal !== undefined);
+        const abort = () => void httpScope.abort();
+        if (signal?.aborted) abort();
+        else signal?.addEventListener('abort', abort, { once: true });
         try {
-            // Per-call HTTP timeouts need a client of their own, as in execute(); the cached one has the driver's.
-            const client = options.httpTimeout
-                ? this.buildGoogleGenAIClient(GEMINI_DECISIONS_REGION, undefined, options.httpTimeout)
-                : this.getDecisionsClient();
-            const response = await client.decisions.create(request, {
-                timeout_ms: timeoutMs,
-                // A retry would outlast the deadline, and a failed decision is the caller's cue to fall back.
-                retries: { strategy: 'none' },
-                ...(requestSignal ? { fetch_options: { signal: requestSignal } } : {}),
-            });
+            const response = await httpScope.run(() =>
+                this.getDecisionsClient().decisions.create(request, {
+                    timeout_ms: timeoutMs,
+                    // A retry would outlast the deadline, and a failed decision is the caller's cue to fall back.
+                    retries: { strategy: 'none' },
+                    ...(requestSignal ? { fetch_options: { signal: requestSignal } } : {}),
+                }),
+            );
             return fromGeminiDecision(response, options.questions, request.model);
         } catch (error: unknown) {
             if (LlumiverseError.isLlumiverseError(error)) throw error;
@@ -853,6 +857,9 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
                 model: options.model,
                 operation: 'execute',
             });
+        } finally {
+            signal?.removeEventListener('abort', abort);
+            await httpScope.close();
         }
     }
 

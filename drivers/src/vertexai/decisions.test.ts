@@ -113,7 +113,7 @@ describe('Gemini decision input', () => {
         };
         await expect(
             toGeminiDecisionInput([{ role: PromptRole.user, content: '', files: [audio] }], 'gemini-decision-2'),
-        ).rejects.toThrow(/25000000/);
+        ).rejects.toMatchObject({ name: DECISION_INPUT_NOT_SUPPORTED, message: expect.stringMatching(/25000000/) });
     });
 
     it('stops reading media past the inline limit for one request', async () => {
@@ -133,7 +133,10 @@ describe('Gemini decision input', () => {
                 [{ role: PromptRole.user, content: 'Which type?', files: [big('a'), big('b'), big('c')] }],
                 'gemini-decision-2',
             ),
-        ).rejects.toThrow(/exceeds the 150000000 byte limit at c/);
+        ).rejects.toMatchObject({
+            name: DECISION_INPUT_NOT_SUPPORTED,
+            message: expect.stringMatching(/exceeds the 150000000 byte limit at c/),
+        });
     });
 
     it('fails with a typed error on a file type the endpoint cannot carry', async () => {
@@ -329,6 +332,15 @@ describe('Gemini decision calls', () => {
         expect(signal).not.toBe(caller.signal);
         await vi.waitFor(() => expect(signal?.aborted).toBe(true), { timeout: 1000 });
         expect(caller.signal.aborted).toBe(false);
+    });
+
+    it('runs the request in the per-call HTTP scope, so per-call transport timeouts apply', async () => {
+        const { vertex, create } = driver('global');
+        const scope = vi.spyOn(vertex, 'createExecutionHttpAgentScope');
+        const httpTimeout = { connectTimeout: 1000, headersTimeout: 2000, bodyTimeout: 3000 };
+        await vertex.decide({ ...options, model: 'gemini-decision-2', httpTimeout });
+        expect(scope).toHaveBeenCalledWith(expect.objectContaining({ httpTimeout }), false);
+        expect(create).toHaveBeenCalledOnce();
     });
 
     it('aborts the request when the caller cancels', async () => {
