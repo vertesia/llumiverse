@@ -185,6 +185,25 @@ describe('Gemini decision input', () => {
         ).rejects.toMatchObject({ name: DECISION_INPUT_NOT_SUPPORTED, message: expect.stringMatching(/25000000/) });
     });
 
+    it('lets a byte-order mark decide the encoding of UTF-16 text', async () => {
+        const utf16be: DataSource = {
+            ...source('text/plain; charset=UTF-16', '', 'note.txt'),
+            getStream: async () =>
+                new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        controller.enqueue(new Uint8Array([0xfe, 0xff, 0x00, 0x41, 0x00, 0x42]));
+                        controller.close();
+                    },
+                }),
+        };
+        expect(
+            await toGeminiDecisionInput(
+                [{ role: PromptRole.user, content: '', files: [utf16be] }],
+                'gemini-decision-2',
+            ),
+        ).toEqual([{ type: 'text', text: 'AB\n\n' }]);
+    });
+
     it('decodes text in its declared charset, and refuses one it cannot decode', async () => {
         const latin1: DataSource = {
             ...source('text/plain; charset=ISO-8859-1', '', 'menu.txt'),

@@ -113,16 +113,28 @@ async function fileToDecisionInput(
     return { type: kind, data: part.inlineData.data, mime_type: type || 'image/jpeg' } as GeminiDecisionInput;
 }
 
-/** Text in its declared charset (UTF-8 when none); a charset the runtime cannot decode is refused, not garbled. */
+/**
+ * Text in its declared charset (UTF-8 when none); a charset the runtime cannot decode is refused, not garbled. A
+ * byte-order mark decides the encoding over the label, as the WHATWG decode algorithm does.
+ */
 function decodeText(model: string, file: DataSource, base64: string): string {
-    const charset = /;\s*charset\s*=\s*"?([^";]+)"?/i.exec(file.mime_type ?? '')?.[1]?.trim() || 'utf-8';
+    const bytes = Buffer.from(base64, 'base64');
+    const bom =
+        bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
+            ? 'utf-8'
+            : bytes[0] === 0xfe && bytes[1] === 0xff
+              ? 'utf-16be'
+              : bytes[0] === 0xff && bytes[1] === 0xfe
+                ? 'utf-16le'
+                : undefined;
+    const charset = bom ?? (/;\s*charset\s*=\s*"?([^";]+)"?/i.exec(file.mime_type ?? '')?.[1]?.trim() || 'utf-8');
     let decoder: TextDecoder;
     try {
         decoder = new TextDecoder(charset);
     } catch {
         throw unsupportedInput(model, `text in charset '${charset}' (${file.name ?? 'unnamed file'})`);
     }
-    return decoder.decode(Buffer.from(base64, 'base64'));
+    return decoder.decode(bytes);
 }
 
 /** Gemini joins adjacent text blocks with no separator, so each text ends with a blank line. */
