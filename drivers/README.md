@@ -144,8 +144,7 @@ const prompt = [
 
 // 2. Execute against ANY driver
 const response = await driver.execute(prompt, {
-    model: "gpt-4o", // or "gemini-1.5-pro", "anthropic.claude-3-sonnet-20240229-v1:0", etc.
-    temperature: 0.7,
+    model: "gpt-6-luna", // or "gemini-3.5-flash", "claude-sonnet-5-5", etc.
     max_tokens: 1024
 });
 
@@ -158,8 +157,7 @@ Streaming is standardized into an `AsyncIterable`.
 
 ```typescript
 const stream = await driver.stream(prompt, {
-    model: "gpt-4o",
-    temperature: 0.7
+    model: "gpt-6-luna"
 });
 
 for await (const chunk of stream) {
@@ -207,7 +205,7 @@ const getWeatherTool: ToolDefinition = {
 
 // 2. Execute with tools
 const response = await driver.execute(prompt, {
-    model: "gpt-4o",
+    model: "gpt-6-luna",
     tools: [getWeatherTool]
 });
 
@@ -235,7 +233,7 @@ const schema = {
 };
 
 const response = await driver.execute(prompt, {
-    model: "gpt-4o",
+    model: "gpt-6-luna",
     result_schema: schema
 });
 
