@@ -10,9 +10,13 @@ import {
     PromptRole,
     type PromptSegment,
 } from '@llumiverse/common';
-import { readStreamAsBase64, readStreamAsString } from '@llumiverse/core';
-import { boundedAudioStream } from '../shared/audio.js';
-import { boundedInlineStream, GeminiInlineMediaLimitError, type InlineMediaBudget } from './models/gemini.js';
+import { readStreamAsString } from '@llumiverse/core';
+import {
+    boundedInlineStream,
+    fileToMediaPart,
+    GeminiInlineMediaLimitError,
+    type InlineMediaBudget,
+} from './models/gemini.js';
 
 type GeminiDecisionInput = Decisions.DecisionInputContent;
 
@@ -58,28 +62,23 @@ export function toGeminiDecisionModel(model: string): string {
     return model.split('/').pop() ?? model;
 }
 
-/**
- * The endpoint takes text, images, PDFs, audio and video. Text files are inlined; any other type cannot be
- * represented, so it fails here with a typed error the caller can route on, rather than being dropped from the input.
- */
-async function fileToDecisionInput(
-    file: DataSource,
-    model: string,
-    budget: InlineMediaBudget,
-): Promise<GeminiDecisionInput> {
-    // Opening the stream can resolve the type (a download's Content-Type), so the type is read after it.
-    const source = await file.getStream();
-    const mimeType = file.mime_type;
-    // Every file goes inline, so the regular Gemini path's limits apply: per file, per request, and audio's tighter cap.
-    const read = () =>
-        boundedInlineStream(
-            mimeType?.startsWith('audio/') ? boundedAudioStream(source, 25_000_000) : source,
-            file.name,
-            budget,
-        );
-    // A file over an inline limit is refused before the request, with the typed error for input the endpoint cannot
-    // carry; a download failure stays distinct.
-    const tooLarge = (error: unknown): never => {
+/** The media type without parameters, in lower case: `application/pdf; version=1.7` is `application/pdf`. */
+function mediaType(mimeType: string | undefined): string {
+    return (mimeType ?? '').split(';')[0].trim().toLowerCase();
+}
+
+/** The decision content block for a media type; undefined when the endpoint cannot carry it. */
+function decisionKind(type: string): 'image' | 'document' | 'audio' | 'video' | undefined {
+    if (!type || type.startsWith('image/')) return 'image';
+    if (type === 'application/pdf') return 'document';
+    if (type.startsWith('audio/')) return 'audio';
+    if (type.startsWith('video/')) return 'video';
+    return undefined;
+}
+
+/** A file over an inline limit is refused with the typed error for input the endpoint cannot carry. */
+function refuseOversize(model: string, file: DataSource): (error: unknown) => never {
+    return (error: unknown): never => {
         if (
             error instanceof GeminiInlineMediaLimitError ||
             (error instanceof Error && /^Audio exceeds the \d+ byte limit$/.test(error.message))
@@ -88,27 +87,44 @@ async function fileToDecisionInput(
         }
         throw error;
     };
-    if (mimeType?.startsWith('text/')) {
-        // Gemini joins adjacent text blocks with no separator, so a file ends with one like prompt text does.
-        return { type: 'text', text: `${await readStreamAsString(read()).catch(tooLarge)}\n\n` };
+}
+
+/**
+ * The endpoint takes text, images, PDFs, audio and video, inline or by URI. Files are read as regular Gemini calls
+ * read them (`fileToMediaPart`): a Cloud Storage or YouTube URI goes by reference, anything else inline within the
+ * same limits. Text files become text; any other type cannot be represented, so it fails with a typed error the
+ * caller can route on, rather than being dropped from the input.
+ */
+async function fileToDecisionInput(
+    file: DataSource,
+    model: string,
+    budget: InlineMediaBudget,
+): Promise<GeminiDecisionInput> {
+    const oversize = refuseOversize(model, file);
+    const part = await fileToMediaPart(file, budget).catch(oversize);
+    if ('fileData' in part) {
+        const type = mediaType(part.fileData.mimeType);
+        if (type.startsWith('text/')) {
+            // Only media goes by reference: a stored text file is read into a text block.
+            const stream = boundedInlineStream(await file.getStream(), file.name, budget);
+            return textBlock(await readStreamAsString(stream).catch(oversize));
+        }
+        const kind = decisionKind(type);
+        if (!kind) throw unsupportedInput(model, `'${type}' input (${file.name ?? 'unnamed file'})`);
+        // The SDK types each kind's mime_type as a closed union; the provider validates the value.
+        return { type: kind, uri: part.fileData.fileUri, mime_type: type || 'image/jpeg' } as GeminiDecisionInput;
     }
-    const kind =
-        !mimeType || mimeType.startsWith('image/')
-            ? 'image'
-            : mimeType === 'application/pdf'
-              ? 'document'
-              : mimeType.startsWith('audio/')
-                ? 'audio'
-                : mimeType.startsWith('video/')
-                  ? 'video'
-                  : undefined;
-    if (!kind) {
-        await source.cancel().catch(() => undefined);
-        throw unsupportedInput(model, `'${mimeType}' input (${file.name ?? 'unnamed file'})`);
-    }
-    const data = await readStreamAsBase64(read()).catch(tooLarge);
-    // The SDK types each kind's mime_type as a closed union; the provider validates the value.
-    return { type: kind, data, mime_type: mimeType || 'image/jpeg' } as GeminiDecisionInput;
+    // Read after the stream opened, which can resolve the type from a download's Content-Type.
+    const type = mediaType(part.inlineData.mimeType ?? file.mime_type);
+    if (type.startsWith('text/')) return textBlock(Buffer.from(part.inlineData.data, 'base64').toString('utf8'));
+    const kind = decisionKind(type);
+    if (!kind) throw unsupportedInput(model, `'${type}' input (${file.name ?? 'unnamed file'})`);
+    return { type: kind, data: part.inlineData.data, mime_type: type || 'image/jpeg' } as GeminiDecisionInput;
+}
+
+/** Gemini joins adjacent text blocks with no separator, so each text ends with a blank line. */
+function textBlock(value: string): GeminiDecisionInput {
+    return { type: 'text', text: `${value}\n\n` };
 }
 
 /**
@@ -125,18 +141,16 @@ export async function toGeminiDecisionInput(segments: PromptSegment[], model: st
         const target = segment.role === PromptRole.system || segment.role === PromptRole.safety ? system : others;
         if (segment.role === PromptRole.tool) {
             const label = segment.tool_use_id ? `Result of tool call ${segment.tool_use_id}:` : 'Tool result:';
-            target.push(text(label));
+            target.push(textBlock(label));
         }
         for (const file of segment.files ?? []) target.push(await fileToDecisionInput(file, model, budget));
         if (segment.content) {
-            target.push(text(segment.role === PromptRole.safety ? `IMPORTANT: ${segment.content}` : segment.content));
+            target.push(
+                textBlock(segment.role === PromptRole.safety ? `IMPORTANT: ${segment.content}` : segment.content),
+            );
         }
     }
     return [...system, ...others];
-}
-
-function text(value: string): GeminiDecisionInput {
-    return { type: 'text', text: `${value}\n\n` };
 }
 
 /** Llumiverse names the yes/no type `boolean`; Gemini calls it `noul`. Questions are keyed by name. */

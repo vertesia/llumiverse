@@ -2146,7 +2146,7 @@ function storeSystemInConversation(conversation: unknown, system: Content | unde
  * mapping serves both a user turn and a tool result. Files already in Google Cloud Storage are
  * passed by URI; anything else is inlined as base64.
  */
-type GeminiMediaPart =
+export type GeminiMediaPart =
     | { fileData: { fileUri: string; mimeType?: string } }
     | { inlineData: { data: string; mimeType?: string } };
 
@@ -2230,7 +2230,11 @@ function isYouTubeVideoUrl(uri: string): boolean {
     return url.protocol === 'https:' && YOUTUBE_HOSTS.has(url.hostname);
 }
 
-async function fileToMediaPart(file: DataSource, budget: InlineMediaBudget): Promise<GeminiMediaPart> {
+/**
+ * A file as a Gemini media part: a Cloud Storage or YouTube URI by reference, anything else read inline within the
+ * per-file, per-request and audio limits. Also used by decisions, so both paths read files the same way.
+ */
+export async function fileToMediaPart(file: DataSource, budget: InlineMediaBudget): Promise<GeminiMediaPart> {
     const fileUri = await file.getURI();
     if (fileUri.startsWith('gs://') || fileUri.startsWith('https://storage.googleapis.com/')) {
         return { fileData: { fileUri, mimeType: file.mime_type } };

@@ -86,6 +86,38 @@ describe('Gemini decision input', () => {
         ]);
     });
 
+    it('reads a PDF whose media type carries parameters or capitals', async () => {
+        const input = await toGeminiDecisionInput(
+            [{ role: PromptRole.user, content: '', files: [source('Application/PDF; version=1.7', 'pdf')] }],
+            'gemini-decision-2',
+        );
+        expect(input).toEqual([{ type: 'document', data: base64('pdf'), mime_type: 'application/pdf' }]);
+    });
+
+    it('passes a Cloud Storage file by URI and reads a stored text file into text', async () => {
+        const stored = (mime_type: string, text: string, uri: string): DataSource => ({
+            ...source(mime_type, text),
+            getURI: async () => uri,
+        });
+        const input = await toGeminiDecisionInput(
+            [
+                {
+                    role: PromptRole.user,
+                    content: '',
+                    files: [
+                        stored('application/pdf', 'unread', 'gs://bucket/scan.pdf'),
+                        stored('text/plain', 'stored notes', 'gs://bucket/notes.txt'),
+                    ],
+                },
+            ],
+            'gemini-decision-2',
+        );
+        expect(input).toEqual([
+            { type: 'document', uri: 'gs://bucket/scan.pdf', mime_type: 'application/pdf' },
+            { type: 'text', text: 'stored notes\n\n' },
+        ]);
+    });
+
     it('takes the type the source resolves when its stream opens', async () => {
         const download = source('image/png', 'pdf', 'scan.png');
         const getStream = download.getStream;
