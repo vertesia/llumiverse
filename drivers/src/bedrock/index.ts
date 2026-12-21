@@ -2873,7 +2873,9 @@ function updateConversation(conversation: ConverseRequest, prompt: ConverseReque
  * Exception to provider defaults: a single prompt without `prompt_cache_key` gets explicit mode with a cache point
  * after the system block, so only the instructions shared by every call of an interaction are written. Verified live on
  * `global.openai.gpt-6.1-terra` (2026-12-21): the default wrote 3,347 of 3,349 prompt tokens; explicit mode with the
- * system cache point wrote the 2,433-token system block, which the next call read. Conversations and keyed prompts
+ * system cache point wrote the 2,433-token system block, which the next call read. GPT-5.6 Luna, Terra and Sol
+ * (`global.` and `us.` profiles) accept the system cache point too and behaved the same, although the Bedrock
+ * prompt-caching page lists no explicit caching for them on Converse. Conversations and keyed prompts
  * keep the default mode, whose cache follows the growing history.
  */
 function configureConverseGptPromptCaching(request: ConverseRequest, options: ExecutionOptions): void {
