@@ -86,6 +86,26 @@ describe('Gemini decision input', () => {
         ]);
     });
 
+    it('stops reading media past the inline limit for one request', async () => {
+        const chunk = new Uint8Array(60_000_000);
+        const big = (name: string): DataSource => ({
+            ...source('video/mp4', '', name),
+            getStream: async () =>
+                new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        controller.enqueue(chunk);
+                        controller.close();
+                    },
+                }),
+        });
+        await expect(
+            toGeminiDecisionInput(
+                [{ role: PromptRole.user, content: 'Which type?', files: [big('a'), big('b'), big('c')] }],
+                'gemini-decision-2',
+            ),
+        ).rejects.toThrow(/exceeds the 150000000 byte limit at c/);
+    });
+
     it('fails with a typed error on a file type the endpoint cannot carry', async () => {
         const conversion = toGeminiDecisionInput(
             [{ role: PromptRole.user, content: '', files: [source('application/zip', 'zip', 'archive.zip')] }],
@@ -223,9 +243,11 @@ describe('Gemini decision calls', () => {
     /** A driver whose decisions client records the request options instead of calling Vertex. */
     function driver(region: string, httpTimeout?: { headersTimeout: number; bodyTimeout: number }) {
         const vertex = new VertexAIDriver({ project: 'test', region, ...(httpTimeout ? { httpTimeout } : {}) });
-        const create = vi.fn(async (_request: unknown, _options: { fetch_options?: { signal?: AbortSignal } }) => ({
-            decisions: {},
-        }));
+        const create = vi.fn(
+            async (_request: unknown, _options: { fetch_options?: { signal?: AbortSignal }; retries?: unknown }) => ({
+                decisions: {},
+            }),
+        );
         (vertex as unknown as { decisionsClient: unknown }).decisionsClient = { decisions: { create } };
         return { vertex, create };
     }
@@ -239,6 +261,12 @@ describe('Gemini decision calls', () => {
         await expect(
             named.vertex.decide({ ...options, model: 'locations/europe-west4/gemini-decision-2' }),
         ).rejects.toThrow(/runs in europe-west4/);
+        await expect(
+            named.vertex.decide({
+                ...options,
+                model: 'projects/p/locations/europe-west4/publishers/google/models/gemini-decision-2',
+            }),
+        ).rejects.toThrow(/runs in europe-west4/);
         expect(regional.create).not.toHaveBeenCalled();
         expect(named.create).not.toHaveBeenCalled();
     });
@@ -247,6 +275,8 @@ describe('Gemini decision calls', () => {
         const { vertex, create } = driver('us-central1');
         await vertex.decide({ ...options, model: 'locations/global/publishers/google/models/gemini-decision-2' });
         expect(create.mock.calls[0][0]).toMatchObject({ model: 'gemini-decision-2' });
+        // A failed decision is the caller's cue to fall back: SDK retries would only delay it past the deadline.
+        expect(create.mock.calls[0][1]).toMatchObject({ retries: { strategy: 'none' } });
     });
 
     it('keeps the request deadline when the caller passes a signal', async () => {

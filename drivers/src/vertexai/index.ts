@@ -820,7 +820,10 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
      */
     override async decide(options: DecisionsOptions, signal?: AbortSignal): Promise<DecisionsResult> {
         const splits = options.model.split('/');
-        const region = splits[0] === 'locations' && splits.length >= 2 ? splits[1] : this.options.region;
+        // A short ID (`locations/{location}/…`) or a full resource name (`projects/{project}/locations/{location}/…`).
+        const locationIndex = splits.indexOf('locations');
+        const region =
+            locationIndex >= 0 && locationIndex + 1 < splits.length ? splits[locationIndex + 1] : this.options.region;
         if (region !== GEMINI_DECISIONS_REGION) {
             throw new Error(
                 `Gemini decisions are served only at the ${GEMINI_DECISIONS_REGION} location, and model ` +
@@ -835,6 +838,8 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
         try {
             const response = await this.getDecisionsClient().decisions.create(request, {
                 timeout_ms: timeoutMs,
+                // A retry would outlast the deadline, and a failed decision is the caller's cue to fall back.
+                retries: { strategy: 'none' },
                 ...(requestSignal ? { fetch_options: { signal: requestSignal } } : {}),
             });
             return fromGeminiDecision(response, options.questions, request.model);

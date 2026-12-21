@@ -2186,12 +2186,12 @@ export function conversationInlineBytes(value: unknown, seen: Set<object> = new 
 }
 
 /** Inline bytes read so far for one request. */
-interface InlineMediaBudget {
+export interface InlineMediaBudget {
     bytes: number;
 }
 
 /** Stop reading, and cancel the source, as soon as it passes the per-file or per-request inline budget. */
-function boundedInlineStream(
+export function boundedInlineStream(
     source: ReadableStream<Uint8Array | string>,
     name: string,
     budget: InlineMediaBudget,

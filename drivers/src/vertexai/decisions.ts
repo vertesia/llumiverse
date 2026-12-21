@@ -11,6 +11,7 @@ import {
     type PromptSegment,
 } from '@llumiverse/common';
 import { readStreamAsBase64, readStreamAsString } from '@llumiverse/core';
+import { boundedInlineStream, type InlineMediaBudget } from './models/gemini.js';
 
 type GeminiDecisionInput = Decisions.DecisionInputContent;
 
@@ -43,11 +44,17 @@ export function toGeminiDecisionModel(model: string): string {
  * The endpoint takes text, images, PDFs, audio and video. Text files are inlined; any other type cannot be
  * represented, so it fails here with a typed error the caller can route on, rather than being dropped from the input.
  */
-async function fileToDecisionInput(file: DataSource, model: string): Promise<GeminiDecisionInput> {
+async function fileToDecisionInput(
+    file: DataSource,
+    model: string,
+    budget: InlineMediaBudget,
+): Promise<GeminiDecisionInput> {
     const mimeType = file.mime_type;
+    // Every file goes inline, so the regular Gemini path's per-file and per-request inline limits apply.
+    const read = async () => boundedInlineStream(await file.getStream(), file.name, budget);
     if (mimeType?.startsWith('text/')) {
         // Gemini joins adjacent text blocks with no separator, so a file ends with one like prompt text does.
-        return { type: 'text', text: `${await readStreamAsString(await file.getStream())}\n\n` };
+        return { type: 'text', text: `${await readStreamAsString(await read())}\n\n` };
     }
     const kind =
         !mimeType || mimeType.startsWith('image/')
@@ -60,7 +67,7 @@ async function fileToDecisionInput(file: DataSource, model: string): Promise<Gem
                   ? 'video'
                   : undefined;
     if (!kind) throw unsupportedInput(model, `'${mimeType}' input (${file.name ?? 'unnamed file'})`);
-    const data = await readStreamAsBase64(await file.getStream());
+    const data = await readStreamAsBase64(await read());
     // The SDK types each kind's mime_type as a closed union; the provider validates the value.
     return { type: kind, data, mime_type: mimeType || 'image/jpeg' } as GeminiDecisionInput;
 }
@@ -73,6 +80,7 @@ async function fileToDecisionInput(file: DataSource, model: string): Promise<Gem
 export async function toGeminiDecisionInput(segments: PromptSegment[], model: string): Promise<GeminiDecisionInput[]> {
     const system: GeminiDecisionInput[] = [];
     const others: GeminiDecisionInput[] = [];
+    const budget: InlineMediaBudget = { bytes: 0 };
     for (const segment of segments) {
         if (segment.role === PromptRole.negative || segment.role === PromptRole.mask) continue;
         const target = segment.role === PromptRole.system || segment.role === PromptRole.safety ? system : others;
@@ -80,7 +88,7 @@ export async function toGeminiDecisionInput(segments: PromptSegment[], model: st
             const label = segment.tool_use_id ? `Result of tool call ${segment.tool_use_id}:` : 'Tool result:';
             target.push(text(label));
         }
-        for (const file of segment.files ?? []) target.push(await fileToDecisionInput(file, model));
+        for (const file of segment.files ?? []) target.push(await fileToDecisionInput(file, model, budget));
         if (segment.content) {
             target.push(text(segment.role === PromptRole.safety ? `IMPORTANT: ${segment.content}` : segment.content));
         }
