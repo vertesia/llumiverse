@@ -45,7 +45,7 @@ describe('legacy Converse: GPT prompt caching', () => {
         expect(request.additionalModelRequestFields).toMatchObject({ prompt_cache_options: { mode: 'explicit' } });
     });
 
-    it('leaves an opaque ARN whose backing model is unknown unchanged, whatever its name', () => {
+    it('leaves an application inference profile unchanged, whatever its name', () => {
         const model = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/gpt-7-experiment';
         const request = prepare(singlePrompt(model), { model });
 

@@ -922,17 +922,15 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
     }
 
     /**
-     * The model that identifies the family on the Converse route. GLM effort and the GPT prompt-cache layout read it,
-     * so the lookup runs only for a supplied effort or a request that layout may change; it is cached, and
-     * `formatPrompt` has usually made it already. When the backing model of an opaque ARN cannot be resolved, a
-     * supplied effort cannot be attributed to GLM and is not sent; that is logged without the option values.
+     * The model that identifies the family on the Converse route. Only GLM effort reads the backing model there, so the
+     * lookup runs only when an effort is supplied. When the backing model of an opaque ARN cannot be resolved, the
+     * effort cannot be attributed to GLM and is not sent; that is logged without the option values.
      */
     private async converseBaseModel(options: ExecutionOptions, signal?: AbortSignal): Promise<string> {
         const modelOptions = options.model_options as BedrockConverseOptions | undefined;
-        const effortSupplied = modelOptions?.effort !== undefined || modelOptions?.reasoning_effort !== undefined;
-        if (!effortSupplied && !isSinglePromptCacheCandidate(options)) return options.model;
+        if (modelOptions?.effort === undefined && modelOptions?.reasoning_effort === undefined) return options.model;
         const baseModel = await this.resolveBaseModel(options.model, signal);
-        if (effortSupplied && baseModel === options.model && namedBedrockModel(options.model) === undefined) {
+        if (baseModel === options.model && namedBedrockModel(options.model) === undefined) {
             logModelOptionException(
                 this.logger,
                 options.model,
@@ -2267,8 +2265,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                     }
                 }
             }
-        } else if (namedBedrockModel(baseModel) !== undefined && isOpenAIGptVersionGTE(baseModel, 5, 6)) {
-            // An opaque ARN whose backing model could not be resolved has a caller-chosen name, not a family.
+        } else if (isConverseGptPromptCacheModel(options.model)) {
             configureConverseGptPromptCaching(request, options);
         }
 
@@ -2866,6 +2863,16 @@ function updateConversation(conversation: ConverseRequest, prompt: ConverseReque
         messages: fixedMessages.length > 0 ? fixedMessages : [],
         system: combinedSystem && combinedSystem.length > 0 ? combinedSystem : undefined,
     };
+}
+
+/**
+ * GPT-5.6 or later named by the model itself: a plain ID, or a foundation-model or inference-profile ARN. The layout
+ * reads no backing model: an application inference profile, custom model or provisioned-throughput ARN has a
+ * caller-chosen name and keeps the provider default, so the layout adds no control-plane call to a request.
+ */
+function isConverseGptPromptCacheModel(model: string): boolean {
+    const name = namedBedrockModel(model);
+    return name !== undefined && isOpenAIGptVersionGTE(name, 5, 6);
 }
 
 /** A request without a cache key or a conversation: the GPT single-prompt cache layout may apply to it. */
