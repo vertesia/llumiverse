@@ -615,6 +615,10 @@ describe('central model directory', () => {
         ['xiaomi/mimo-v2.5', 'text,image,video,audio'],
         ['google/gemini-omni-1.2-flash', 'text,image,video'],
         ['thinkingmachines/inkling-2-mini', 'text'],
+        ['meta/muse-glimmer-30b', 'text,image'],
+        ['meta/muse-glimmer-30b:batch', 'text,image'],
+        ['meta/muse-glimmer-1.5', 'text,image,video'],
+        ['Muse-Glimmer-1.5-30B', 'text,image,video'],
     ])('describes %s input as %s', (model, expected) => {
         const input = resolveModelProfile(model, Providers.openai_compatible).capabilities.input;
         const modalities = (['text', 'image', 'video', 'audio'] as const).filter((modality) => input[modality]);

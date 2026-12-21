@@ -374,12 +374,14 @@ function getCanonicalCapabilities(model: string, family: string): ModelCapabilit
             };
         }
         // Source modalities as published on OpenRouter: Muse Wonder and MiMo also accept audio.
+        // The first Glimmer (`muse-glimmer-30b`) takes text and images; Glimmer 1.5 adds video.
+        // https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B
         case 'muse':
             return {
                 input: {
                     text: true,
                     image: true,
-                    video: !model.includes('glimmer'),
+                    video: !/muse-glimmer-\d+b(?:[-_.:]|$)/.test(model),
                     audio: model.includes('wonder'),
                 },
                 output: { text: true },
