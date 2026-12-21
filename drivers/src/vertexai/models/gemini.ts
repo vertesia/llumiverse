@@ -2251,6 +2251,17 @@ export async function fileToMediaPart(file: DataSource, budget: InlineMediaBudge
         const mimeType = file.mime_type.startsWith('video/') ? file.mime_type : 'video/mp4';
         return { fileData: { fileUri, mimeType } };
     }
+    return inlineMediaPart(file, budget);
+}
+
+/**
+ * A file read inline within the per-file, per-request and audio limits, whatever its URI. The type is read after the
+ * stream opens, which can resolve it from a download's Content-Type, so the audio cap applies to the resolved type.
+ */
+export async function inlineMediaPart(
+    file: DataSource,
+    budget: InlineMediaBudget,
+): Promise<{ inlineData: { data: string; mimeType: string } }> {
     const source = await file.getStream();
     // Audio keeps its tighter per-file cap and still counts toward the request total.
     const data = await readStreamAsBase64(

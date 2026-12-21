@@ -832,10 +832,12 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
         if (region !== GEMINI_DECISIONS_REGION) throw unsupportedDecisionLocation(options.model, region);
         const request = await buildGeminiDecisionRequest(options);
         const timeoutMs = this.getDriverRequestTimeoutMs(options.httpTimeout);
-        // The SDK ignores timeout_ms when a signal is supplied, so the deadline joins the caller's signal.
-        // A timeout of 0 disables it, so it adds no timer.
-        const requestSignal =
-            signal && timeoutMs > 0 ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : signal;
+        // The driver owns the deadline. The SDK skips its own timeout whenever a signal is set, so a signal is always
+        // set: the caller's, joined with the deadline when there is one (a timeout of 0 disables it).
+        const signals = [signal, timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined].filter(
+            (entry): entry is AbortSignal => entry !== undefined,
+        );
+        const requestSignal = signals.length > 0 ? AbortSignal.any(signals) : new AbortController().signal;
         // Per-call HTTP timeouts (connect, headers, body) apply through the scoped agent the driver fetch reads, as in
         // execute(); cancellation also destroys that agent's sockets.
         const httpScope = this.createExecutionHttpAgentScope(options, signal !== undefined);
@@ -845,10 +847,9 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
         try {
             const response = await httpScope.run(() =>
                 this.getDecisionsClient().decisions.create(request, {
-                    timeout_ms: timeoutMs,
                     // A retry would outlast the deadline, and a failed decision is the caller's cue to fall back.
                     retries: { strategy: 'none' },
-                    ...(requestSignal ? { fetch_options: { signal: requestSignal } } : {}),
+                    fetch_options: { signal: requestSignal },
                 }),
             );
             return fromGeminiDecision(response, options.questions, request.model);

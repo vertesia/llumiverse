@@ -10,12 +10,11 @@ import {
     PromptRole,
     type PromptSegment,
 } from '@llumiverse/common';
-import { readStreamAsBase64, readStreamAsString } from '@llumiverse/core';
 import {
-    boundedInlineStream,
     fileToMediaPart,
     GeminiInlineMediaLimitError,
     type InlineMediaBudget,
+    inlineMediaPart,
     mediaType,
 } from './models/gemini.js';
 
@@ -86,10 +85,12 @@ function refuseOversize(model: string, file: DataSource): (error: unknown) => ne
 }
 
 /**
- * The endpoint takes text, images, PDFs, audio and video, inline or by URI. Files are read as regular Gemini calls
- * read them (`fileToMediaPart`): a Cloud Storage or YouTube URI goes by reference, anything else inline within the
- * same limits. Text files become text; any other type cannot be represented, so it fails with a typed error the
- * caller can route on, rather than being dropped from the input.
+ * The endpoint takes text, images, PDFs, audio and video, inline or by URI. A file whose type already names a media
+ * kind is read as regular Gemini calls read it (`fileToMediaPart`): a Cloud Storage or YouTube file by URI, anything
+ * else inline. Any other file (text, a generic or missing type) is read inline first, since its download can resolve
+ * the type, and its block is chosen from the resolved type. Every inline read applies the shared limits to the type
+ * the file resolved to. A type the endpoint cannot carry fails with a typed error the caller can route on, rather than
+ * being dropped from the input.
  */
 async function fileToDecisionInput(
     file: DataSource,
@@ -97,35 +98,31 @@ async function fileToDecisionInput(
     budget: InlineMediaBudget,
 ): Promise<GeminiDecisionInput> {
     const oversize = refuseOversize(model, file);
-    const part = await fileToMediaPart(file, budget).catch(oversize);
+    const declared = mediaType(file.mime_type);
+    const byReference = !!declared && !declared.startsWith('text/') && !!decisionKind(declared);
+    const part = await (byReference ? fileToMediaPart(file, budget) : inlineMediaPart(file, budget)).catch(oversize);
     if ('fileData' in part) {
         const type = mediaType(part.fileData.mimeType);
-        if (type.startsWith('text/')) {
-            // Only media goes by reference: a stored text file is read into a text block.
-            const stream = boundedInlineStream(await file.getStream(), file.name, budget);
-            return textBlock(await readStreamAsString(stream).catch(oversize));
-        }
-        const kind = decisionKind(type);
         // The SDK types each kind's mime_type as a closed union; the provider validates the value.
-        if (kind)
-            return { type: kind, uri: part.fileData.fileUri, mime_type: type || 'image/jpeg' } as GeminiDecisionInput;
-        // A generic type (application/octet-stream) may resolve when the stream opens, from the download's
-        // Content-Type: read the file inline, within the same limits, before refusing it.
-        const data = await readStreamAsBase64(boundedInlineStream(await file.getStream(), file.name, budget)).catch(
-            oversize,
-        );
-        return inlineDecisionInput(model, file, data);
+        return { type: decisionKind(type), uri: part.fileData.fileUri, mime_type: type } as GeminiDecisionInput;
     }
-    return inlineDecisionInput(model, file, part.inlineData.data);
-}
-
-/** An inline file as a decision block, by the type read after its stream opened (a download's Content-Type). */
-function inlineDecisionInput(model: string, file: DataSource, data: string): GeminiDecisionInput {
     const type = mediaType(file.mime_type);
-    if (type.startsWith('text/')) return textBlock(Buffer.from(data, 'base64').toString('utf8'));
+    if (type.startsWith('text/')) return textBlock(decodeText(model, file, part.inlineData.data));
     const kind = decisionKind(type);
     if (!kind) throw unsupportedInput(model, `'${type}' input (${file.name ?? 'unnamed file'})`);
-    return { type: kind, data, mime_type: type || 'image/jpeg' } as GeminiDecisionInput;
+    return { type: kind, data: part.inlineData.data, mime_type: type || 'image/jpeg' } as GeminiDecisionInput;
+}
+
+/** Text in its declared charset (UTF-8 when none); a charset the runtime cannot decode is refused, not garbled. */
+function decodeText(model: string, file: DataSource, base64: string): string {
+    const charset = /;\s*charset\s*=\s*"?([^";]+)"?/i.exec(file.mime_type ?? '')?.[1]?.trim() || 'utf-8';
+    let decoder: TextDecoder;
+    try {
+        decoder = new TextDecoder(charset);
+    } catch {
+        throw unsupportedInput(model, `text in charset '${charset}' (${file.name ?? 'unnamed file'})`);
+    }
+    return decoder.decode(Buffer.from(base64, 'base64'));
 }
 
 /** Gemini joins adjacent text blocks with no separator, so each text ends with a blank line. */

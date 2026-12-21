@@ -149,6 +149,64 @@ describe('Gemini decision input', () => {
         expect(input).toEqual([{ type: 'document', data: base64('pdf'), mime_type: 'application/pdf' }]);
     });
 
+    it('chooses the block of a stored text file from the type its download resolves', async () => {
+        const download: DataSource = {
+            ...source('text/plain', 'pdf', 'scan.txt'),
+            getURI: async () => 'gs://bucket/scan.txt',
+        };
+        const getStream = download.getStream;
+        download.getStream = async () => {
+            (download as { mime_type: string }).mime_type = 'application/pdf';
+            return getStream();
+        };
+        const input = await toGeminiDecisionInput(
+            [{ role: PromptRole.user, content: '', files: [download] }],
+            'gemini-decision-2',
+        );
+        expect(input).toEqual([{ type: 'document', data: base64('pdf'), mime_type: 'application/pdf' }]);
+    });
+
+    it('applies the audio cap to a stored file whose download resolves to audio', async () => {
+        const download: DataSource = {
+            ...source('application/octet-stream', '', 'call'),
+            getURI: async () => 'gs://bucket/call',
+            getStream: async () => {
+                (download as { mime_type: string }).mime_type = 'audio/mpeg';
+                return new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        controller.enqueue(new Uint8Array(30_000_000));
+                        controller.close();
+                    },
+                });
+            },
+        };
+        await expect(
+            toGeminiDecisionInput([{ role: PromptRole.user, content: '', files: [download] }], 'gemini-decision-2'),
+        ).rejects.toMatchObject({ name: DECISION_INPUT_NOT_SUPPORTED, message: expect.stringMatching(/25000000/) });
+    });
+
+    it('decodes text in its declared charset, and refuses one it cannot decode', async () => {
+        const latin1: DataSource = {
+            ...source('text/plain; charset=ISO-8859-1', '', 'menu.txt'),
+            getStream: async () =>
+                new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        controller.enqueue(new Uint8Array([0x43, 0x61, 0x66, 0xe9]));
+                        controller.close();
+                    },
+                }),
+        };
+        expect(
+            await toGeminiDecisionInput([{ role: PromptRole.user, content: '', files: [latin1] }], 'gemini-decision-2'),
+        ).toEqual([{ type: 'text', text: 'Café\n\n' }]);
+        await expect(
+            toGeminiDecisionInput(
+                [{ role: PromptRole.user, content: '', files: [source('text/plain; charset=x-unknown', 'x')] }],
+                'gemini-decision-2',
+            ),
+        ).rejects.toMatchObject({ name: DECISION_INPUT_NOT_SUPPORTED });
+    });
+
     it('stops reading audio past its tighter inline limit, whatever the case of its type', async () => {
         const audio: DataSource = {
             ...source('Audio/MPEG', '', 'call.mp3'),
@@ -392,13 +450,16 @@ describe('Gemini decision calls', () => {
         expect(create).toHaveBeenCalledOnce();
     });
 
-    it('adds no deadline when the timeouts are disabled', async () => {
-        const { vertex, create } = driver('global', { headersTimeout: 0, bodyTimeout: 0 });
-        const caller = new AbortController();
-        await vertex.decide({ ...options, model: 'gemini-decision-2' }, caller.signal);
-        const signal = create.mock.calls[0][1].fetch_options?.signal;
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(signal?.aborted).toBe(false);
+    it('adds no deadline when the timeouts are disabled, and keeps the SDK from adding its own', async () => {
+        for (const caller of [new AbortController().signal, undefined]) {
+            const { vertex, create } = driver('global', { headersTimeout: 0, bodyTimeout: 0 });
+            await vertex.decide({ ...options, model: 'gemini-decision-2' }, caller);
+            // The SDK applies its own timeout only when no signal is set.
+            const signal = create.mock.calls[0][1].fetch_options?.signal;
+            expect(signal).toBeDefined();
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            expect(signal?.aborted).toBe(false);
+        }
     });
 
     it('aborts the request when the caller cancels', async () => {
