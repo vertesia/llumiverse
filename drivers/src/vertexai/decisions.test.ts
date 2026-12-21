@@ -100,6 +100,22 @@ describe('Gemini decision input', () => {
         expect(input).toEqual([{ type: 'document', data: base64('pdf'), mime_type: 'application/pdf' }]);
     });
 
+    it('stops reading audio past its tighter inline limit', async () => {
+        const audio: DataSource = {
+            ...source('audio/mpeg', '', 'call.mp3'),
+            getStream: async () =>
+                new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        controller.enqueue(new Uint8Array(30_000_000));
+                        controller.close();
+                    },
+                }),
+        };
+        await expect(
+            toGeminiDecisionInput([{ role: PromptRole.user, content: '', files: [audio] }], 'gemini-decision-2'),
+        ).rejects.toThrow(/25000000/);
+    });
+
     it('stops reading media past the inline limit for one request', async () => {
         const chunk = new Uint8Array(60_000_000);
         const big = (name: string): DataSource => ({
@@ -277,9 +293,11 @@ describe('Gemini decision calls', () => {
 
     it('refuses a location other than global instead of sending the input there', async () => {
         const regional = driver('us-central1');
-        await expect(regional.vertex.decide({ ...options, model: 'gemini-decision-2' })).rejects.toThrow(
-            /locations\/global\/gemini-decision-2/,
-        );
+        // The typed error callers already route to execute(): nothing reached the provider.
+        await expect(regional.vertex.decide({ ...options, model: 'gemini-decision-2' })).rejects.toMatchObject({
+            name: DECISION_INPUT_NOT_SUPPORTED,
+            message: expect.stringContaining('locations/global/gemini-decision-2'),
+        });
         const named = driver('global');
         await expect(
             named.vertex.decide({ ...options, model: 'locations/europe-west4/gemini-decision-2' }),

@@ -49,7 +49,12 @@ import {
     isClaudePromptCacheEnabled,
 } from '../shared/claude-messages.js';
 import { resolveModelListingMetadata } from '../shared/model-listing.js';
-import { buildGeminiDecisionRequest, fromGeminiDecision, GEMINI_DECISIONS_REGION } from './decisions.js';
+import {
+    buildGeminiDecisionRequest,
+    fromGeminiDecision,
+    GEMINI_DECISIONS_REGION,
+    unsupportedDecisionLocation,
+} from './decisions.js';
 import { generateVertexAiEmbeddings } from './embeddings/embed.js';
 
 export * from './embeddings/batch.js';
@@ -824,19 +829,17 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
         const locationIndex = splits.indexOf('locations');
         const region =
             locationIndex >= 0 && locationIndex + 1 < splits.length ? splits[locationIndex + 1] : this.options.region;
-        if (region !== GEMINI_DECISIONS_REGION) {
-            throw new Error(
-                `Gemini decisions are served only at the ${GEMINI_DECISIONS_REGION} location, and model ` +
-                    `${options.model} runs in ${region}. Name the location in the model ID: ` +
-                    `locations/${GEMINI_DECISIONS_REGION}/${splits[splits.length - 1]}.`,
-            );
-        }
+        if (region !== GEMINI_DECISIONS_REGION) throw unsupportedDecisionLocation(options.model, region);
         const request = await buildGeminiDecisionRequest(options);
         const timeoutMs = this.getDriverRequestTimeoutMs(options.httpTimeout);
         // The SDK ignores timeout_ms when a signal is supplied, so the deadline joins the caller's signal.
         const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : undefined;
         try {
-            const response = await this.getDecisionsClient().decisions.create(request, {
+            // Per-call HTTP timeouts need a client of their own, as in execute(); the cached one has the driver's.
+            const client = options.httpTimeout
+                ? this.buildGoogleGenAIClient(GEMINI_DECISIONS_REGION, undefined, options.httpTimeout)
+                : this.getDecisionsClient();
+            const response = await client.decisions.create(request, {
                 timeout_ms: timeoutMs,
                 // A retry would outlast the deadline, and a failed decision is the caller's cue to fall back.
                 retries: { strategy: 'none' },

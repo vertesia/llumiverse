@@ -264,8 +264,9 @@ export type DecisionRefusalAnswer = z.infer<typeof DecisionRefusalAnswerSchema>;
 export type DecisionsResult = z.infer<typeof DecisionsResultSchema>;
 
 /**
- * `LlumiverseError.name` when a decision input holds content the provider's decisions endpoint cannot carry (for
- * example a PDF on OpenAI). Callers can route such inputs to `execute()` instead.
+ * `LlumiverseError.name` when a decision request is one the provider's decisions endpoint cannot serve: content it
+ * cannot carry (for example a PDF on OpenAI) or a location without decisions (any Vertex AI location but global).
+ * Nothing was sent to the provider. Callers can route such requests to `execute()` instead.
  */
 export const DECISION_INPUT_NOT_SUPPORTED = 'DecisionInputNotSupported';
 

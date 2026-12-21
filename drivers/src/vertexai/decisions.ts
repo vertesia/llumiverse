@@ -11,6 +11,7 @@ import {
     type PromptSegment,
 } from '@llumiverse/common';
 import { readStreamAsBase64, readStreamAsString } from '@llumiverse/core';
+import { boundedAudioStream } from '../shared/audio.js';
 import { boundedInlineStream, type InlineMediaBudget } from './models/gemini.js';
 
 type GeminiDecisionInput = Decisions.DecisionInputContent;
@@ -20,6 +21,23 @@ type GeminiDecisionInput = Decisions.DecisionInputContent;
  * (checked on 2026-12-21 against `us-central1`).
  */
 export const GEMINI_DECISIONS_REGION = 'global';
+
+/**
+ * A decision for a location that does not serve decisions. It fails before the request with the typed error a caller
+ * already routes to `execute()`, since nothing was sent to the provider.
+ */
+export function unsupportedDecisionLocation(model: string, region: string): LlumiverseError {
+    const name = model.split('/').pop() ?? model;
+    return new LlumiverseError(
+        `Gemini decisions are served only at the ${GEMINI_DECISIONS_REGION} location, and model ${model} runs in ` +
+            `${region}. Name the location in the model ID: locations/${GEMINI_DECISIONS_REGION}/${name}.`,
+        false,
+        { provider: 'vertexai', model, operation: 'execute' },
+        undefined,
+        400,
+        DECISION_INPUT_NOT_SUPPORTED,
+    );
+}
 
 function unsupportedInput(model: string, detail: string): LlumiverseError {
     return new LlumiverseError(
@@ -52,8 +70,13 @@ async function fileToDecisionInput(
     // Opening the stream can resolve the type (a download's Content-Type), so the type is read after it.
     const source = await file.getStream();
     const mimeType = file.mime_type;
-    // Every file goes inline, so the regular Gemini path's per-file and per-request inline limits apply.
-    const read = () => boundedInlineStream(source, file.name, budget);
+    // Every file goes inline, so the regular Gemini path's limits apply: per file, per request, and audio's tighter cap.
+    const read = () =>
+        boundedInlineStream(
+            mimeType?.startsWith('audio/') ? boundedAudioStream(source, 25_000_000) : source,
+            file.name,
+            budget,
+        );
     if (mimeType?.startsWith('text/')) {
         // Gemini joins adjacent text blocks with no separator, so a file ends with one like prompt text does.
         return { type: 'text', text: `${await readStreamAsString(read())}\n\n` };
