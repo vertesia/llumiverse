@@ -147,7 +147,13 @@ describe('central model directory', () => {
             ]);
         }
         // https://openrouter.ai/google/gemini-helium lists xhigh, high, medium, low and minimal.
-        for (const model of ['google/gemini-helium', 'google/gemini-helium:batch', '~google/gemini-helium-latest']) {
+        for (const model of [
+            'google/gemini-helium',
+            'google/gemini-helium:batch',
+            '~google/gemini-helium-latest',
+            'google/gemini-helium-preview',
+            'google/gemini-4-helium',
+        ]) {
             expect(resolveModelProfile(model, Providers.openai_compatible).reasoning_effort_levels).toEqual([
                 'minimal',
                 'low',
