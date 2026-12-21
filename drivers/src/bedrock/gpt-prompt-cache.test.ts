@@ -38,6 +38,19 @@ describe('legacy Converse: GPT prompt caching', () => {
         expect(request.system).toBeUndefined();
     });
 
+    it('keeps the cache points a custom formatter already placed', () => {
+        const model = 'global.openai.gpt-6.1-terra';
+        const system: ConverseRequest['system'] = [
+            { text: 'You classify documents.' },
+            { cachePoint: { type: 'default' } },
+            { text: 'Today is 2026-12-21.' },
+        ];
+        const request = prepare({ ...singlePrompt(model), system }, { model });
+
+        expect(request.additionalModelRequestFields ?? {}).not.toHaveProperty('prompt_cache_options');
+        expect(request.system).toEqual(system);
+    });
+
     it('keeps the default caching for conversations and keyed prompts', () => {
         const model = 'global.openai.gpt-6.1-terra';
         const continued: ConverseRequest = {

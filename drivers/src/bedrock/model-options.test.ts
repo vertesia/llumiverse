@@ -179,20 +179,42 @@ describe('Bedrock Converse Z.AI GLM options', () => {
         expect(getInferenceProfile).toHaveBeenCalledOnce();
     });
 
-    it('reads no profile on the Converse request when no effort is supplied', async () => {
+    it('resolves a cold profile for a custom-formatted prompt without effort, and sends no effort', async () => {
         const arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/no-effort';
         const getInferenceProfile = vi.fn(async () => ({
             models: [{ modelArn: 'arn:aws:bedrock:us-east-1::foundation-model/zai.glm-5.4' }],
         }));
-        const { driver, converse } = profileDriver(getInferenceProfile);
+        const { driver, converse, warn } = profileDriver(getInferenceProfile);
         const options = { model: arn, model_options: { _option_id: 'bedrock-converse' as const, max_tokens: 100 } };
         // A prompt built without createPrompt, so the profile has not been resolved and cached by formatPrompt.
         const prompt: ConverseRequest = { modelId: arn, messages: [{ role: 'user', content: [{ text: 'hello' }] }] };
 
         await driver.requestTextCompletion(prompt, options);
 
-        expect(getInferenceProfile).not.toHaveBeenCalled();
-        expect(converse.mock.calls[0][0]).not.toHaveProperty('additionalModelRequestFields');
+        expect(getInferenceProfile).toHaveBeenCalledOnce();
+        expect(converse.mock.calls[0][0].additionalModelRequestFields ?? {}).toEqual({});
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('applies the GPT cache layout behind a cold profile on a custom-formatted prompt', async () => {
+        const arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/gpt-custom-format';
+        const getInferenceProfile = vi.fn(async () => ({
+            models: [{ modelArn: 'arn:aws:bedrock:us-east-1::foundation-model/openai.gpt-6.1-terra' }],
+        }));
+        const { driver, converse } = profileDriver(getInferenceProfile);
+        const options = { model: arn, model_options: { _option_id: 'bedrock-converse' as const, max_tokens: 100 } };
+        const prompt: ConverseRequest = {
+            modelId: arn,
+            system: [{ text: 'Classify the document.' }],
+            messages: [{ role: 'user', content: [{ text: 'hello' }] }],
+        };
+
+        await driver.requestTextCompletion(prompt, options);
+
+        expect(converse.mock.calls[0][0]).toMatchObject({
+            modelId: arn,
+            additionalModelRequestFields: { prompt_cache_options: { mode: 'explicit' } },
+        });
     });
 
     it('uses the backing model resolved for the prompt when no effort is supplied', async () => {

@@ -892,7 +892,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         const named = namedBedrockModel(model);
         if (named) return named;
         const region = this.extractRegion(model, this.options.region);
-        const cacheKey = this.baseModelCacheKey(model);
+        const cacheKey = `${region}:${model}`;
         const cached = baseModelCache.get(cacheKey);
         if (cached) return cached;
         const service = this.getService(region);
@@ -921,27 +921,17 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         }
     }
 
-    private baseModelCacheKey(model: string): string {
-        return `${this.extractRegion(model, this.options.region)}:${model}`;
-    }
-
     /**
-     * The model that identifies the family on the Converse route. GLM effort needs the backing model, so the lookup
-     * runs when an effort is supplied. Without one, the GPT prompt-cache layout still reads the backing model that
-     * `formatPrompt` resolved and cached, without a lookup of its own. When the backing model of an opaque ARN cannot
-     * be resolved, the effort cannot be attributed to GLM and is not sent; that is logged without the option values.
+     * The model that identifies the family on the Converse route: GLM effort and the GPT prompt-cache layout read it.
+     * The lookup is cached, and `formatPrompt` has usually made it already. When the backing model of an opaque ARN
+     * cannot be resolved, a supplied effort cannot be attributed to GLM and is not sent; that is logged without the
+     * option values.
      */
     private async converseBaseModel(options: ExecutionOptions, signal?: AbortSignal): Promise<string> {
         const modelOptions = options.model_options as BedrockConverseOptions | undefined;
-        if (modelOptions?.effort === undefined && modelOptions?.reasoning_effort === undefined) {
-            return (
-                namedBedrockModel(options.model) ??
-                baseModelCache.get(this.baseModelCacheKey(options.model)) ??
-                options.model
-            );
-        }
+        const effortSupplied = modelOptions?.effort !== undefined || modelOptions?.reasoning_effort !== undefined;
         const baseModel = await this.resolveBaseModel(options.model, signal);
-        if (baseModel === options.model && namedBedrockModel(options.model) === undefined) {
+        if (effortSupplied && baseModel === options.model && namedBedrockModel(options.model) === undefined) {
             logModelOptionException(
                 this.logger,
                 options.model,
@@ -2876,6 +2866,15 @@ function updateConversation(conversation: ConverseRequest, prompt: ConverseReque
     };
 }
 
+function hasConverseCachePoint(request: ConverseRequest): boolean {
+    const isCachePoint = (block: object) => 'cachePoint' in block;
+    return (
+        (request.system?.some(isCachePoint) ?? false) ||
+        (request.toolConfig?.tools?.some(isCachePoint) ?? false) ||
+        (request.messages?.some((message) => message.content?.some(isCachePoint)) ?? false)
+    );
+}
+
 /**
  * Prompt caching for GPT-5.6 and later on Converse, with the single-prompt layout the OpenAI Responses driver uses
  * (`configureOpenAIPromptCaching` in `openai/index.ts`). By default GPT writes the whole prompt to the cache and bills
@@ -2892,6 +2891,8 @@ function updateConversation(conversation: ConverseRequest, prompt: ConverseReque
 function configureConverseGptPromptCaching(request: ConverseRequest, options: ExecutionOptions): void {
     if (options.prompt_cache_key !== undefined || options.conversation !== undefined) return;
     if (request.messages?.some((message) => message.role === 'assistant')) return;
+    // A request from a custom formatter (`ExecutionOptions.format`) that already places cache points keeps them as sent.
+    if (hasConverseCachePoint(request)) return;
     request.additionalModelRequestFields = {
         ...(request.additionalModelRequestFields as Record<string, unknown> | undefined),
         prompt_cache_options: { mode: 'explicit' },
