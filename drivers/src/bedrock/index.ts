@@ -2265,6 +2265,8 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                     }
                 }
             }
+        } else if (isOpenAIGptVersionGTE(baseModel, 5, 6)) {
+            configureConverseGptPromptCaching(request, options);
         }
 
         return request;
@@ -2861,6 +2863,29 @@ function updateConversation(conversation: ConverseRequest, prompt: ConverseReque
         messages: fixedMessages.length > 0 ? fixedMessages : [],
         system: combinedSystem && combinedSystem.length > 0 ? combinedSystem : undefined,
     };
+}
+
+/**
+ * Prompt caching for GPT-5.6 and later on Converse, with the single-prompt layout the OpenAI Responses driver uses
+ * (`configureOpenAIPromptCaching` in `openai/index.ts`). By default GPT writes the whole prompt to the cache and bills
+ * it at the cache-write rate, so a prompt sent once pays that rate on every token without a later read.
+ *
+ * Exception to provider defaults: a single prompt without `prompt_cache_key` gets explicit mode with a cache point
+ * after the system block, so only the instructions shared by every call of an interaction are written. Verified live on
+ * `global.openai.gpt-6.1-terra` (2026-12-21): the default wrote 3,347 of 3,349 prompt tokens; explicit mode with the
+ * system cache point wrote the 2,433-token system block, which the next call read. Conversations and keyed prompts
+ * keep the default mode, whose cache follows the growing history.
+ */
+function configureConverseGptPromptCaching(request: ConverseRequest, options: ExecutionOptions): void {
+    if (options.prompt_cache_key !== undefined || options.conversation !== undefined) return;
+    if (request.messages?.some((message) => message.role === 'assistant')) return;
+    request.additionalModelRequestFields = {
+        ...(request.additionalModelRequestFields as Record<string, unknown> | undefined),
+        prompt_cache_options: { mode: 'explicit' },
+    } as unknown as ConverseRequest['additionalModelRequestFields'];
+    if (request.system && request.system.length > 0) {
+        request.system = [...request.system, { cachePoint: { type: 'default' } } satisfies BedrockSystemBlock];
+    }
 }
 
 function stripClaudeCachePoints(messages: Message[]): Message[] {

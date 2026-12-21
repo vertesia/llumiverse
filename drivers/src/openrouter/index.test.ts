@@ -479,6 +479,71 @@ describe('OpenRouterDriver native SDK transport', () => {
         expect(send.mock.calls[1][0].chatRequest.promptCacheKey).toBe('agent-run-123');
     });
 
+    describe('GPT single-prompt cache layout', () => {
+        const system = { role: 'system' as const, content: 'You classify documents.' };
+        const user = { role: 'user' as const, content: 'An invoice for item 7.' };
+
+        async function chatRequest(
+            messages: { role: 'system' | 'user' | 'assistant'; content: string }[],
+            options: { model: string; prompt_cache_key?: string; conversation?: unknown },
+        ) {
+            const driver = new OpenRouterDriver({ apiKey: 'test-key' });
+            const send = vi.spyOn(driver.service.chat, 'send').mockResolvedValue({
+                id: 'gen-cache',
+                model: options.model,
+                choices: [{ index: 0, finishReason: 'stop', message: { role: 'assistant', content: 'ok' } }],
+                usage: { promptTokens: 100, completionTokens: 5, totalTokens: 105 },
+            } as never);
+            await driver.requestTextCompletion({ messages }, options);
+            return send.mock.calls[0][0].chatRequest;
+        }
+
+        it.each(['openai/gpt-6.1-terra', 'openai/gpt-5.6-luna', 'openai/gpt-7-sol'])(
+            'writes only the system block of a single prompt to the cache on %s',
+            async (model) => {
+                const request = await chatRequest([system, user], { model });
+
+                expect(request.promptCacheOptions).toEqual({ mode: 'explicit' });
+                expect(request.messages).toEqual([
+                    {
+                        role: 'system',
+                        content: [
+                            {
+                                type: 'text',
+                                text: 'You classify documents.',
+                                promptCacheBreakpoint: { mode: 'explicit' },
+                            },
+                        ],
+                    },
+                    { role: 'user', content: 'An invoice for item 7.' },
+                ]);
+            },
+        );
+
+        it('turns caching off for a single prompt without a system message', async () => {
+            const request = await chatRequest([user], { model: 'openai/gpt-6.1-terra' });
+
+            expect(request.promptCacheOptions).toEqual({ mode: 'explicit' });
+            expect(request.messages).toEqual([{ role: 'user', content: 'An invoice for item 7.' }]);
+        });
+
+        it('keeps the default caching for conversations, keyed prompts and other models', async () => {
+            const model = 'openai/gpt-6.1-terra';
+            const requests = [
+                await chatRequest([system, user, { role: 'assistant', content: 'Invoice' }, user], { model }),
+                await chatRequest([system, user], { model, conversation: [] }),
+                await chatRequest([system, user], { model, prompt_cache_key: 'source-1' }),
+                await chatRequest([system, user], { model: 'openai/gpt-5.5' }),
+                await chatRequest([system, user], { model: 'anthropic/claude-haiku-5.5' }),
+            ];
+
+            for (const request of requests) {
+                expect(request.promptCacheOptions).toBeUndefined();
+                expect(request.messages[0]).toEqual({ role: 'system', content: 'You classify documents.' });
+            }
+        });
+    });
+
     it('classifies native request timeouts as retryable', () => {
         const driver = new OpenRouterDriver({ apiKey: 'test-key' });
         const error = driver.formatLlumiverseError(new RequestTimeoutError('timed out'), {

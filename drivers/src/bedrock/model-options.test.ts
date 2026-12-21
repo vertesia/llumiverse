@@ -329,6 +329,8 @@ describe('Bedrock Converse closed-weight GPT options', () => {
         expect(request.additionalModelRequestFields).toEqual({
             reasoning: { effort: 'high' },
             text: { verbosity: 'low', format: { strict: true } },
+            // GPT-5.6 and later write only the system block of a single prompt to the cache (gpt-prompt-cache.test.ts).
+            ...(model === 'openai.gpt-5.5' ? {} : { prompt_cache_options: { mode: 'explicit' } }),
         });
         expect(request.outputConfig?.textFormat?.structure?.jsonSchema?.schema).toBe(JSON.stringify(result_schema));
     });
@@ -370,7 +372,7 @@ describe('Bedrock Converse closed-weight GPT options', () => {
     it('leaves reasoning to provider defaults when effort is unset', () => {
         const driver = new BedrockDriver({ region: 'us-east-1' });
         const request = driver.preparePayload({ modelId: undefined, messages: [] }, { model: 'us.openai.gpt-6.1-sol' });
-        expect(request.additionalModelRequestFields).toBeUndefined();
+        expect(request.additionalModelRequestFields).not.toHaveProperty('reasoning');
     });
 });
 
