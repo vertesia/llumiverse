@@ -195,6 +195,40 @@ describe('Bedrock Converse Z.AI GLM options', () => {
         expect(converse.mock.calls[0][0]).not.toHaveProperty('additionalModelRequestFields');
     });
 
+    it('uses the backing model resolved for the prompt when no effort is supplied', async () => {
+        const arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/gpt-classifier';
+        const getInferenceProfile = vi.fn(async () => ({
+            models: [{ modelArn: 'arn:aws:bedrock:us-east-1::foundation-model/openai.gpt-6.1-terra' }],
+        }));
+        const { driver, converse } = profileDriver(getInferenceProfile);
+        const options = { model: arn, model_options: { _option_id: 'bedrock-converse' as const, max_tokens: 100 } };
+        const prompt: PromptSegment[] = [
+            { role: PromptRole.system, content: 'Classify the document.' },
+            { role: PromptRole.user, content: 'hello' },
+        ];
+
+        await driver.requestTextCompletion(await driver.createPrompt(prompt, options), options);
+
+        expect(converse.mock.calls[0][0]).toMatchObject({
+            modelId: arn,
+            additionalModelRequestFields: { prompt_cache_options: { mode: 'explicit' } },
+        });
+        expect(getInferenceProfile).toHaveBeenCalledOnce();
+    });
+
+    it('sends no GLM effort field behind a resolved profile when no effort is supplied', async () => {
+        const arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/glm-no-effort';
+        const getInferenceProfile = vi.fn(async () => ({
+            models: [{ modelArn: 'arn:aws:bedrock:us-east-1::foundation-model/zai.glm-5.4' }],
+        }));
+        const { driver, converse } = profileDriver(getInferenceProfile);
+        const options = { model: arn, model_options: { _option_id: 'bedrock-converse' as const, max_tokens: 100 } };
+
+        await driver.requestTextCompletion(await driver.createPrompt(segments, options), options);
+
+        expect(converse.mock.calls[0][0].additionalModelRequestFields ?? {}).toEqual({});
+    });
+
     it('logs the effort it cannot send when the profile cannot be read', async () => {
         const arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/unreadable';
         const getInferenceProfile = vi.fn(async (): Promise<{ models: { modelArn: string }[] }> => {

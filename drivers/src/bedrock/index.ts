@@ -892,7 +892,7 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         const named = namedBedrockModel(model);
         if (named) return named;
         const region = this.extractRegion(model, this.options.region);
-        const cacheKey = `${region}:${model}`;
+        const cacheKey = this.baseModelCacheKey(model);
         const cached = baseModelCache.get(cacheKey);
         if (cached) return cached;
         const service = this.getService(region);
@@ -921,14 +921,25 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
         }
     }
 
+    private baseModelCacheKey(model: string): string {
+        return `${this.extractRegion(model, this.options.region)}:${model}`;
+    }
+
     /**
-     * The model that identifies the family on the Converse route. Only GLM effort reads the backing model there, so the
-     * lookup runs only when an effort is supplied. When the backing model of an opaque ARN cannot be resolved, the
-     * effort cannot be attributed to GLM and is not sent; that is logged without the option values.
+     * The model that identifies the family on the Converse route. GLM effort needs the backing model, so the lookup
+     * runs when an effort is supplied. Without one, the GPT prompt-cache layout still reads the backing model that
+     * `formatPrompt` resolved and cached, without a lookup of its own. When the backing model of an opaque ARN cannot
+     * be resolved, the effort cannot be attributed to GLM and is not sent; that is logged without the option values.
      */
     private async converseBaseModel(options: ExecutionOptions, signal?: AbortSignal): Promise<string> {
         const modelOptions = options.model_options as BedrockConverseOptions | undefined;
-        if (modelOptions?.effort === undefined && modelOptions?.reasoning_effort === undefined) return options.model;
+        if (modelOptions?.effort === undefined && modelOptions?.reasoning_effort === undefined) {
+            return (
+                namedBedrockModel(options.model) ??
+                baseModelCache.get(this.baseModelCacheKey(options.model)) ??
+                options.model
+            );
+        }
         const baseModel = await this.resolveBaseModel(options.model, signal);
         if (baseModel === options.model && namedBedrockModel(options.model) === undefined) {
             logModelOptionException(
