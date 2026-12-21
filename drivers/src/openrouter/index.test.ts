@@ -485,7 +485,7 @@ describe('OpenRouterDriver native SDK transport', () => {
 
         async function chatRequest(
             messages: { role: 'system' | 'user' | 'assistant'; content: string }[],
-            options: { model: string; prompt_cache_key?: string; conversation?: unknown },
+            options: { model: string; prompt_cache_key?: string; conversation?: unknown; model_options?: ExecutionOptions['model_options'] },
         ) {
             const driver = new OpenRouterDriver({ apiKey: 'test-key' });
             const send = vi.spyOn(driver.service.chat, 'send').mockResolvedValue({
@@ -497,6 +497,17 @@ describe('OpenRouterDriver native SDK transport', () => {
             await driver.requestTextCompletion({ messages }, options);
             return send.mock.calls[0][0].chatRequest;
         }
+
+        it('keeps the provider default when the caller turns cache markers off', async () => {
+            const request = await chatRequest([system, user], {
+                model: 'openai/gpt-6.1-terra',
+                // The OpenRouter driver reads `cache_enabled` from any option set.
+                model_options: { cache_enabled: false } as ExecutionOptions['model_options'],
+            });
+
+            expect(request).not.toHaveProperty('promptCacheOptions');
+            expect(JSON.stringify(request.messages)).not.toContain('promptCacheBreakpoint');
+        });
 
         it('treats a null conversation as a single prompt', async () => {
             const request = await chatRequest([system, user], { model: 'openai/gpt-6.1-terra', conversation: null });

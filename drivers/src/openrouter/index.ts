@@ -294,10 +294,12 @@ function toOpenRouterRequest(
  * Exception to provider defaults: a single prompt without `prompt_cache_key` gets `prompt_cache_options` explicit mode
  * with a breakpoint after the leading system/developer messages, so only the instructions shared by every call of an
  * interaction are written. OpenRouter documents both fields for GPT-5.6 and newer on its Chat API. Conversations and
- * keyed prompts keep the default mode, whose cache follows the growing history.
+ * keyed prompts keep the default mode, whose cache follows the growing history, and so does a request with
+ * `cache_enabled: false`, which turns off every cache marker the driver adds.
  */
 function useOpenRouterGptSinglePromptCache(payload: OpenAIChatCompletionsPayload, options: ExecutionOptions): boolean {
     if (!isOpenAIGptVersionGTE(payload.model, 5, 6)) return false;
+    if ((options.model_options as { cache_enabled?: boolean } | undefined)?.cache_enabled === false) return false;
     if (options.prompt_cache_key !== undefined || options.conversation != null) return false;
     return !payload.messages.some((message) => message.role === 'assistant' || message.role === 'tool');
 }
