@@ -403,6 +403,9 @@ describe('Gemini tiers without a version', () => {
         ['gemini-helium', '4'],
         ['locations/global/publishers/google/models/gemini-helium', '4'],
         ['google/gemini-helium:batch', '4'],
+        ['publishers/google/models/gemini-helium', '4'],
+        ['gemini-helium-preview', '4'],
+        ['gemini-4-helium', '4'],
         ['~google/gemini-hydrogen-latest', '4'],
         ['gemini-4.5-hydrogen-preview', '4.5'],
         ['gemini-5-helium', '5'],
@@ -432,12 +435,17 @@ describe('Gemini XHIGH thinking', () => {
         ['google/gemini-helium:batch', true],
         ['~google/gemini-helium-latest', true],
         ['gemini-5-helium', true],
+        ['publishers/google/models/gemini-helium', true],
+        ['gemini-helium-preview', true],
+        ['gemini-4-helium', true],
         ['gemini-4-argon', false],
         ['gemini-4-carbon', false],
         ['gemini-4-flash', false],
         ['gemini-4-hydrogenx', false],
         ['gemini-4-neonx', false],
         ['gemini-heliumx', false],
+        ['gemini-helium2', false],
+        ['gemini-embedding-helium', false],
     ])('%s -> %s', (model, expected) => {
         expect(supportsGeminiXHighThinking(model)).toBe(expected);
     });

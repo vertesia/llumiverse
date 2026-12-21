@@ -76,11 +76,23 @@ describe('Gemini thinking configuration', () => {
             ['high', ThinkingLevel.HIGH],
             ['xhigh', ThinkingLevel.XHIGH],
         ] as const) {
-            expect(geminiThinkingConfig(options('gemini-helium', { effort }))).toEqual({
-                includeThoughts: true,
-                thinkingLevel,
-            });
+            for (const model of [
+                'gemini-helium',
+                'locations/global/publishers/google/models/gemini-helium',
+                'gemini-helium-preview',
+                'gemini-4-helium',
+            ]) {
+                expect(geminiThinkingConfig(options(model, { effort }))).toEqual({
+                    includeThoughts: true,
+                    thinkingLevel,
+                });
+            }
         }
+        expect(
+            getOptions('publishers/google/models/gemini-helium', Providers.vertexai).options.find(
+                (option) => option.name === 'effort',
+            ),
+        ).toMatchObject({ enum: { Minimal: 'minimal', 'Extra high': 'xhigh' } });
     });
 
     it('passes through caller effort even when advisory metadata does not offer it', () => {
