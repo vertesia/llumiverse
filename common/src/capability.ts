@@ -101,12 +101,19 @@ export function supportsToolUse(model: string, provider: Providers, streaming: b
  *
  * OpenAI serves `POST /v1/decisions` with the `luna` tier from GPT-6 on (`gpt-6-luna`, dated snapshots included).
  * Later generations of the tier are assumed to keep it.
+ *
+ * Vertex AI serves `gemini-decision-*` at the global location from `gemini-decision-2` on; `gemini-decision-1` is not
+ * published there (404 on 2026-12-21). Later versions are assumed to keep it.
  */
 export function supportsDecisions(model: string, provider: Providers | string): boolean {
     const name = model.split('/').pop()?.toLowerCase() ?? '';
     if (provider === 'openai') {
         const match = /^gpt-(\d+)(?:\.\d+)?-luna(?:-\d{4}-\d{2}-\d{2})?$/.exec(name);
         return !!match && Number(match[1]) >= 6;
+    }
+    if (provider === 'vertexai') {
+        const match = /^gemini-decision-(\d+)$/.exec(name);
+        return !!match && Number(match[1]) >= 2;
     }
     return false;
 }

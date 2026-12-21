@@ -5,6 +5,8 @@ import {
     type AIModel,
     type Completion,
     type CompletionResult,
+    type DecisionsOptions,
+    type DecisionsResult,
     type DriverCompletionStream,
     type EmbeddingsOptions,
     type EmbeddingsResult,
@@ -47,6 +49,7 @@ import {
     isClaudePromptCacheEnabled,
 } from '../shared/claude-messages.js';
 import { resolveModelListingMetadata } from '../shared/model-listing.js';
+import { buildGeminiDecisionRequest, fromGeminiDecision, GEMINI_DECISIONS_REGION } from './decisions.js';
 import { generateVertexAiEmbeddings } from './embeddings/embed.js';
 
 export * from './embeddings/batch.js';
@@ -123,6 +126,7 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
     googleGenAI: GoogleGenAI | undefined;
     googleGenAIRegion: string | undefined;
     googleGenAIServiceTier: string | undefined;
+    private decisionsClient: GoogleGenAI | undefined;
     modelGarden: v1beta1.ModelGardenServiceClient | undefined;
     imagenClient: PredictionServiceClient | undefined;
     predictionClient: PredictionServiceClient | undefined;
@@ -271,6 +275,15 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
         this.googleGenAIRegion = region;
         this.googleGenAIServiceTier = serviceTier;
         return this.googleGenAI;
+    }
+
+    /**
+     * Decisions are served only at the global location. A client of its own keeps them from replacing the cached
+     * regional client that `execute()` uses.
+     */
+    private getDecisionsClient(): GoogleGenAI {
+        this.decisionsClient ??= this.buildGoogleGenAIClient(GEMINI_DECISIONS_REGION);
+        return this.decisionsClient;
     }
 
     private buildGoogleGenAIClient(
@@ -794,6 +807,29 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
         const splits = _options.model.split('/');
         const modelName = trimModelName(splits[splits.length - 1]);
         return new ImagenModelDefinition(modelName).requestImageGeneration(this, _prompt, _options, signal);
+    }
+
+    /**
+     * Gemini decisions (`gemini-decision-*`), served at `projects/{project}/locations/global/decisions`. Sent for any model, so
+     * the provider answers for models llumiverse does not know yet; `supportsDecisions()` describes the known ones.
+     * Inputs the endpoint cannot carry fail before the request with a `DecisionInputNotSupported` error.
+     */
+    override async decide(options: DecisionsOptions, signal?: AbortSignal): Promise<DecisionsResult> {
+        const request = await buildGeminiDecisionRequest(options);
+        try {
+            const response = await this.getDecisionsClient().decisions.create(request, {
+                timeout_ms: this.getDriverRequestTimeoutMs(options.httpTimeout),
+                ...(signal ? { fetch_options: { signal } } : {}),
+            });
+            return fromGeminiDecision(response, options.questions, request.model);
+        } catch (error: unknown) {
+            if (LlumiverseError.isLlumiverseError(error)) throw error;
+            throw this.formatLlumiverseError(error, {
+                provider: this.provider,
+                model: options.model,
+                operation: 'execute',
+            });
+        }
     }
 
     async getGenAIModelsArray(client: GoogleGenAI): Promise<Model[]> {
