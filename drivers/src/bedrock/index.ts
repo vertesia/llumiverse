@@ -922,14 +922,15 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
     }
 
     /**
-     * The model that identifies the family on the Converse route: GLM effort and the GPT prompt-cache layout read it.
-     * The lookup is cached, and `formatPrompt` has usually made it already. When the backing model of an opaque ARN
-     * cannot be resolved, a supplied effort cannot be attributed to GLM and is not sent; that is logged without the
-     * option values.
+     * The model that identifies the family on the Converse route. GLM effort and the GPT prompt-cache layout read it,
+     * so the lookup runs only for a supplied effort or a request that layout may change; it is cached, and
+     * `formatPrompt` has usually made it already. When the backing model of an opaque ARN cannot be resolved, a
+     * supplied effort cannot be attributed to GLM and is not sent; that is logged without the option values.
      */
     private async converseBaseModel(options: ExecutionOptions, signal?: AbortSignal): Promise<string> {
         const modelOptions = options.model_options as BedrockConverseOptions | undefined;
         const effortSupplied = modelOptions?.effort !== undefined || modelOptions?.reasoning_effort !== undefined;
+        if (!effortSupplied && !isSinglePromptCacheCandidate(options)) return options.model;
         const baseModel = await this.resolveBaseModel(options.model, signal);
         if (effortSupplied && baseModel === options.model && namedBedrockModel(options.model) === undefined) {
             logModelOptionException(
@@ -2266,7 +2267,8 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                     }
                 }
             }
-        } else if (isOpenAIGptVersionGTE(baseModel, 5, 6)) {
+        } else if (namedBedrockModel(baseModel) !== undefined && isOpenAIGptVersionGTE(baseModel, 5, 6)) {
+            // An opaque ARN whose backing model could not be resolved has a caller-chosen name, not a family.
             configureConverseGptPromptCaching(request, options);
         }
 
@@ -2866,6 +2868,11 @@ function updateConversation(conversation: ConverseRequest, prompt: ConverseReque
     };
 }
 
+/** A request without a cache key or a conversation: the GPT single-prompt cache layout may apply to it. */
+function isSinglePromptCacheCandidate(options: ExecutionOptions): boolean {
+    return options.prompt_cache_key === undefined && options.conversation == null;
+}
+
 function hasConverseCachePoint(request: ConverseRequest): boolean {
     const isCachePoint = (block: object) => 'cachePoint' in block;
     return (
@@ -2889,7 +2896,7 @@ function hasConverseCachePoint(request: ConverseRequest): boolean {
  * keep the default mode, whose cache follows the growing history.
  */
 function configureConverseGptPromptCaching(request: ConverseRequest, options: ExecutionOptions): void {
-    if (options.prompt_cache_key !== undefined || options.conversation !== undefined) return;
+    if (!isSinglePromptCacheCandidate(options)) return;
     if (request.messages?.some((message) => message.role === 'assistant')) return;
     // A request from a custom formatter (`ExecutionOptions.format`) that already places cache points keeps them as sent.
     if (hasConverseCachePoint(request)) return;

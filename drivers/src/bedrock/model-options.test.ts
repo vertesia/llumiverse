@@ -196,6 +196,25 @@ describe('Bedrock Converse Z.AI GLM options', () => {
         expect(warn).not.toHaveBeenCalled();
     });
 
+    it('reads no profile for a keyed request without effort', async () => {
+        const arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/keyed';
+        const getInferenceProfile = vi.fn(async () => ({
+            models: [{ modelArn: 'arn:aws:bedrock:us-east-1::foundation-model/openai.gpt-6.1-terra' }],
+        }));
+        const { driver, converse } = profileDriver(getInferenceProfile);
+        const options = {
+            model: arn,
+            prompt_cache_key: 'source-1',
+            model_options: { _option_id: 'bedrock-converse' as const, max_tokens: 100 },
+        };
+        const prompt: ConverseRequest = { modelId: arn, messages: [{ role: 'user', content: [{ text: 'hello' }] }] };
+
+        await driver.requestTextCompletion(prompt, options);
+
+        expect(getInferenceProfile).not.toHaveBeenCalled();
+        expect(converse.mock.calls[0][0].additionalModelRequestFields ?? {}).not.toHaveProperty('prompt_cache_options');
+    });
+
     it('applies the GPT cache layout behind a cold profile on a custom-formatted prompt', async () => {
         const arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/gpt-custom-format';
         const getInferenceProfile = vi.fn(async () => ({

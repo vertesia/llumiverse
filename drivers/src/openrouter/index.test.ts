@@ -498,6 +498,12 @@ describe('OpenRouterDriver native SDK transport', () => {
             return send.mock.calls[0][0].chatRequest;
         }
 
+        it('treats a null conversation as a single prompt', async () => {
+            const request = await chatRequest([system, user], { model: 'openai/gpt-6.1-terra', conversation: null });
+
+            expect(request.promptCacheOptions).toEqual({ mode: 'explicit' });
+        });
+
         it.each(['openai/gpt-6.1-terra', 'openai/gpt-5.6-luna', 'openai/gpt-7-sol'])(
             'writes only the system block of a single prompt to the cache on %s',
             async (model) => {

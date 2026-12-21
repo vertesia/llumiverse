@@ -38,6 +38,21 @@ describe('legacy Converse: GPT prompt caching', () => {
         expect(request.system).toBeUndefined();
     });
 
+    it('treats a null conversation as a single prompt', () => {
+        const model = 'global.openai.gpt-6.1-terra';
+        const request = prepare(singlePrompt(model), { model, conversation: null });
+
+        expect(request.additionalModelRequestFields).toMatchObject({ prompt_cache_options: { mode: 'explicit' } });
+    });
+
+    it('leaves an opaque ARN whose backing model is unknown unchanged, whatever its name', () => {
+        const model = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/gpt-7-experiment';
+        const request = prepare(singlePrompt(model), { model });
+
+        expect(request.additionalModelRequestFields ?? {}).not.toHaveProperty('prompt_cache_options');
+        expect(request.system).toEqual([{ text: 'You classify documents.' }]);
+    });
+
     it('keeps the cache points a custom formatter already placed', () => {
         const model = 'global.openai.gpt-6.1-terra';
         const system: ConverseRequest['system'] = [

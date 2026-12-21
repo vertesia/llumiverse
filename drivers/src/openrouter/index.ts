@@ -298,7 +298,7 @@ function toOpenRouterRequest(
  */
 function useOpenRouterGptSinglePromptCache(payload: OpenAIChatCompletionsPayload, options: ExecutionOptions): boolean {
     if (!isOpenAIGptVersionGTE(payload.model, 5, 6)) return false;
-    if (options.prompt_cache_key !== undefined || options.conversation !== undefined) return false;
+    if (options.prompt_cache_key !== undefined || options.conversation != null) return false;
     return !payload.messages.some((message) => message.role === 'assistant' || message.role === 'tool');
 }
 
