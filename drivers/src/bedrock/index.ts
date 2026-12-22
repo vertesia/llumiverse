@@ -2174,6 +2174,8 @@ export class BedrockDriver extends AbstractDriver<BedrockDriverOptions, BedrockP
                     }
                 }
             }
+        } else if (isConverseGptPromptCacheModel(options.model)) {
+            configureConverseGptPromptCaching(request, options);
         }
 
         return request;
@@ -2776,6 +2778,57 @@ function updateConversation(conversation: ConverseRequest, prompt: ConverseReque
         messages: fixedMessages.length > 0 ? fixedMessages : [],
         system: combinedSystem && combinedSystem.length > 0 ? combinedSystem : undefined,
     };
+}
+
+/**
+ * GPT-5.6 or later named by the model itself: a plain ID, or a foundation-model or inference-profile ARN. The layout
+ * reads no backing model: an application inference profile, custom model or provisioned-throughput ARN has a
+ * caller-chosen name and keeps the provider default, so the layout adds no control-plane call to a request.
+ */
+function isConverseGptPromptCacheModel(model: string): boolean {
+    const name = namedBedrockModel(model);
+    return name !== undefined && isOpenAIGptVersionGTE(name, 5, 6);
+}
+
+/** A request without a cache key or a conversation: the GPT single-prompt cache layout may apply to it. */
+function isSinglePromptCacheCandidate(options: ExecutionOptions): boolean {
+    return options.prompt_cache_key === undefined && options.conversation == null;
+}
+
+function hasConverseCachePoint(request: ConverseRequest): boolean {
+    const isCachePoint = (block: object) => 'cachePoint' in block;
+    return (
+        (request.system?.some(isCachePoint) ?? false) ||
+        (request.toolConfig?.tools?.some(isCachePoint) ?? false) ||
+        (request.messages?.some((message) => message.content?.some(isCachePoint)) ?? false)
+    );
+}
+
+/**
+ * Prompt caching for GPT-5.6 and later on Converse, with the single-prompt layout the OpenAI Responses driver uses
+ * (`configureOpenAIPromptCaching` in `openai/index.ts`). By default GPT writes the whole prompt to the cache and bills
+ * it at the cache-write rate, so a prompt sent once pays that rate on every token without a later read.
+ *
+ * Exception to provider defaults: a single prompt without `prompt_cache_key` gets explicit mode with a cache point
+ * after the system block, so only the instructions shared by every call of an interaction are written. Verified live on
+ * `global.openai.gpt-6.1-terra` (2026-12-21): the default wrote 3,347 of 3,349 prompt tokens; explicit mode with the
+ * system cache point wrote the 2,433-token system block, which the next call read. GPT-5.6 Luna, Terra and Sol
+ * (`global.` and `us.` profiles) accept the system cache point too and behaved the same, although the Bedrock
+ * prompt-caching page lists no explicit caching for them on Converse. Conversations and keyed prompts
+ * keep the default mode, whose cache follows the growing history.
+ */
+function configureConverseGptPromptCaching(request: ConverseRequest, options: ExecutionOptions): void {
+    if (!isSinglePromptCacheCandidate(options)) return;
+    if (request.messages?.some((message) => message.role === 'assistant')) return;
+    // A request from a custom formatter (`ExecutionOptions.format`) that already places cache points keeps them as sent.
+    if (hasConverseCachePoint(request)) return;
+    request.additionalModelRequestFields = {
+        ...(request.additionalModelRequestFields as Record<string, unknown> | undefined),
+        prompt_cache_options: { mode: 'explicit' },
+    } as unknown as ConverseRequest['additionalModelRequestFields'];
+    if (request.system && request.system.length > 0) {
+        request.system = [...request.system, { cachePoint: { type: 'default' } } satisfies BedrockSystemBlock];
+    }
 }
 
 function stripClaudeCachePoints(messages: Message[]): Message[] {
