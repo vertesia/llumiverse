@@ -58,7 +58,7 @@ catalog:
   vitest: "5.1.2"
   typescript: "7.1.2"
   "@types/node": "^24.19.4"
-  google-auth-library: "^11.4.0"
+  google-auth-library: "^11.4.1"
 overrides:
   # GHSA-474x-hrwr-fgx4: bound CPU use when scanning unterminated stop-node tags.
   # GHSA-7cfw-w2rf-f3jc: quadratic-time XMLValidator attribute scanning with default options.
