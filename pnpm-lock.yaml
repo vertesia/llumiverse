@@ -196,7 +196,7 @@ catalogs:
 overrides:
   fast-xml-parser@>=5.0.0 <5.12.1: 5.12.1
   source-map-js@<1.2.2: 1.2.2
-  google-auth-library: ^11.4.0
+  google-auth-library: ^11.4.1
   '@types/node': ^24.19.4
   vite: ^8.4.0
   brace-expansion@>=3.0.0 <5.0.12: 5.0.12
@@ -324,7 +324,7 @@ importers:
         version: 1.1.0
       '@azure/ai-projects':
         specifier: ^2.11.0
-        version: 2.11.0(@aws-sdk/credential-provider-node@3.972.102)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.4.0)(undici@7.30.5)(zod@4.6.7)
+        version: 2.11.0(@aws-sdk/credential-provider-node@3.972.102)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.4.1)(undici@7.30.5)(zod@4.6.7)
       '@azure/core-auth':
         specifier: ^1.11.0
         version: 1.11.0
@@ -332,7 +332,7 @@ importers:
         specifier: ^4.14.1
         version: 4.14.1
       '@google-cloud/aiplatform':
-        specifier: ^7.9.0
+        specifier: ^7.10.0
         version: 7.10.0
       '@google/genai':
         specifier: ^3.9.0
@@ -359,8 +359,8 @@ importers:
         specifier: ^5.1.7
         version: 5.1.7
       google-auth-library:
-        specifier: ^11.4.0
-        version: 11.4.0
+        specifier: ^11.4.1
+        version: 11.4.1
       groq-sdk:
         specifier: ^1.6.0
         version: 1.6.0
@@ -372,7 +372,7 @@ importers:
         version: 0.2.1
       openai:
         specifier: 7.73.0
-        version: 7.73.0(@aws-sdk/credential-provider-node@3.972.102)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.4.0)(undici@7.30.5)(ws@8.23.1)(zod@4.6.7)
+        version: 7.73.0(@aws-sdk/credential-provider-node@3.972.102)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.4.1)(undici@7.30.5)(ws@8.23.1)(zod@4.6.7)
       replicate:
         specifier: ^1.4.0
         version: 1.4.0
@@ -1597,8 +1597,8 @@ packages:
     resolution: {integrity: sha512-OwXjVP2svY5EyLY75Vek96C8qK43gqrt4xsZ+qSILdnaEiJPXkd62mcfUSNx/TQErQRdu5uM5kF67sfONragKw==}
     engines: {node: 18 || 20 || >=22}
 
-  google-auth-library@11.4.0:
-    resolution: {integrity: sha512-srwp45k3yG3hyZhE/RphOhRyFO5bEW7uSKtDfJ8qBL76bgP7gRO16rFbXAF1yzltPPaPLzSG+irOCrtnMONiQg==}
+  google-auth-library@11.4.1:
+    resolution: {integrity: sha512-PendZ+c9zzT1LeDURlleb9yzRsuPQbettzSNd5xZlsNPPOG774NVQhWBwa3gMBmUk0w9L9SHGVYqgj2Ed/lB+g==}
     engines: {node: '>=22'}
 
   google-gax@6.0.2:
@@ -1930,7 +1930,7 @@ packages:
       '@aws-sdk/credential-provider-node': '>=3.972.0 <4'
       '@smithy/hash-node': '>=4.3.0 <5'
       '@smithy/signature-v4': '>=5.4.0 <6'
-      google-auth-library: ^11.4.0
+      google-auth-library: ^11.4.1
       undici: '>=5 <9'
       ws: 8.23.1
       zod: 4.6.7
@@ -2408,7 +2408,7 @@ snapshots:
     dependencies:
       '@anthropic-ai/sdk': 1.20.0(zod@4.6.7)
       '@opentelemetry/api': 1.9.1
-      google-auth-library: 11.4.0
+      google-auth-library: 11.4.1
     transitivePeerDependencies:
       - supports-color
       - zod
@@ -2735,7 +2735,7 @@ snapshots:
     dependencies:
       tslib: 2.8.1
 
-  '@azure/ai-projects@2.11.0(@aws-sdk/credential-provider-node@3.972.102)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.4.0)(undici@7.30.5)(zod@4.6.7)':
+  '@azure/ai-projects@2.11.0(@aws-sdk/credential-provider-node@3.972.102)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.4.1)(undici@7.30.5)(zod@4.6.7)':
     dependencies:
       '@azure-rest/core-client': 2.3.4
       '@azure/abort-controller': 2.1.2
@@ -2750,7 +2750,7 @@ snapshots:
       '@azure/storage-blob': 12.27.0
       '@opentelemetry/api': 1.9.1
       https-proxy-agent: 9.1.0
-      openai: 7.73.0(@aws-sdk/credential-provider-node@3.972.102)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.4.0)(undici@7.30.5)(ws@8.23.1)(zod@4.6.7)
+      openai: 7.73.0(@aws-sdk/credential-provider-node@3.972.102)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.4.1)(undici@7.30.5)(ws@8.23.1)(zod@4.6.7)
       tslib: 2.8.1
       ws: 8.23.1
     transitivePeerDependencies:
@@ -2955,7 +2955,7 @@ snapshots:
 
   '@google/genai@3.9.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
     dependencies:
-      google-auth-library: 11.4.0
+      google-auth-library: 11.4.1
       p-retry: 4.6.2
       protobufjs: 7.6.6
       ws: 8.23.1
@@ -3707,7 +3707,7 @@ snapshots:
       minipass: 7.1.3
       path-scurry: 3.0.0
 
-  google-auth-library@11.4.0:
+  google-auth-library@11.4.1:
     dependencies:
       base64-js: 1.5.1
       ecdsa-sig-formatter: 1.0.11
@@ -3723,7 +3723,7 @@ snapshots:
       '@grpc/grpc-js': 1.14.5
       '@grpc/proto-loader': 0.8.0
       duplexify: 4.1.3
-      google-auth-library: 11.4.0
+      google-auth-library: 11.4.1
       google-logging-utils: 2.1.1
       node-fetch: 3.3.2
       object-hash: 3.0.0
@@ -4000,12 +4000,12 @@ snapshots:
       powershell-utils: 0.2.1
       wsl-utils: 1.0.1
 
-  openai@7.73.0(@aws-sdk/credential-provider-node@3.972.102)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.4.0)(undici@7.30.5)(ws@8.23.1)(zod@4.6.7):
+  openai@7.73.0(@aws-sdk/credential-provider-node@3.972.102)(@smithy/hash-node@4.4.6)(@smithy/signature-v4@5.7.5)(google-auth-library@11.4.1)(undici@7.30.5)(ws@8.23.1)(zod@4.6.7):
     optionalDependencies:
       '@aws-sdk/credential-provider-node': 3.972.102
       '@smithy/hash-node': 4.4.6
       '@smithy/signature-v4': 5.7.5
-      google-auth-library: 11.4.0
+      google-auth-library: 11.4.1
       undici: 7.30.5
       ws: 8.23.1
       zod: 4.6.7
