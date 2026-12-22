@@ -485,7 +485,12 @@ describe('OpenRouterDriver native SDK transport', () => {
 
         async function chatRequest(
             messages: { role: 'system' | 'user' | 'assistant'; content: string }[],
-            options: { model: string; prompt_cache_key?: string; conversation?: unknown; model_options?: ExecutionOptions['model_options'] },
+            options: {
+                model: string;
+                prompt_cache_key?: string;
+                conversation?: unknown;
+                model_options?: ExecutionOptions['model_options'];
+            },
         ) {
             const driver = new OpenRouterDriver({ apiKey: 'test-key' });
             const send = vi.spyOn(driver.service.chat, 'send').mockResolvedValue({
