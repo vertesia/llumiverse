@@ -102,6 +102,62 @@ describe('createDriver', () => {
                 createDriver('openai_compatible', { ...options, openai_api: 'completions' as OpenAICompatibleApi }),
             ).rejects.toThrow('Unsupported openai_api for the openai_compatible driver: completions');
         });
+
+        it.each(['responses', 'chat_completions'] as const)(
+            'injects OpenRouter session_id and Anthropic cache_control when openai_compatible targets openrouter.ai (%s)',
+            async (openai_api) => {
+                const driver = await createDriver('openai_compatible', {
+                    apiKey: 'key',
+                    endpoint: 'https://openrouter.ai/api/v1',
+                    openai_api,
+                });
+                try {
+                    const claude = await capturedRequest(driver, {
+                        model: 'anthropic/claude-sonnet-4.6',
+                        prompt_cache_key: 'agent-run-42',
+                    });
+                    expect(claude.body.prompt_cache_key).toBe('agent-run-42');
+                    expect(claude.body.session_id).toBe('agent-run-42');
+                    expect(claude.body.cache_control).toEqual({ type: 'ephemeral' });
+
+                    const nonClaude = await capturedRequest(driver, {
+                        model: 'qwen/qwen4-max',
+                        prompt_cache_key: 'agent-run-42',
+                    });
+                    expect(nonClaude.body.session_id).toBe('agent-run-42');
+                    expect(nonClaude.body.cache_control).toBeUndefined();
+
+                    const optedOut = await capturedRequest(driver, {
+                        model: 'anthropic/claude-sonnet-4.6',
+                        prompt_cache_key: 'agent-run-42',
+                        model_options: {
+                            _option_id: 'openrouter-text',
+                            cache_enabled: false,
+                        },
+                    });
+                    expect(optedOut.body.cache_control).toBeUndefined();
+                } finally {
+                    driver.destroy();
+                }
+            },
+        );
+
+        it.each(['responses', 'chat_completions'] as const)(
+            'does not inject OpenRouter session_id or cache_control for non-OpenRouter endpoints (%s)',
+            async (openai_api) => {
+                const driver = await createDriver('openai_compatible', { ...options, openai_api });
+                try {
+                    const { body } = await capturedRequest(driver, {
+                        model: 'anthropic/claude-sonnet-4.6',
+                        prompt_cache_key: 'agent-run-42',
+                    });
+                    expect(body.session_id).toBeUndefined();
+                    expect(body.cache_control).toBeUndefined();
+                } finally {
+                    driver.destroy();
+                }
+            },
+        );
     });
 
     describe('openai_api on providers whose driver calls either API', () => {
@@ -192,30 +248,51 @@ describe('createDriver', () => {
             ).rejects.toThrow(`Unsupported openai_api for the ${testCase.provider} driver: completions`);
         });
 
-        it('sends OpenRouter routing preferences and attribution on Responses in the wire format', async () => {
+        it('sends OpenRouter routing preferences, attribution, session_id, and Anthropic cache_control on Responses', async () => {
             const driver = await createDriver('openrouter', {
                 apiKey: 'key',
                 appTitle: 'Test App',
                 httpReferer: 'https://app.example',
                 openai_api: 'responses',
             });
-            const { body, headers } = await capturedRequest(driver, {
-                model: 'openai/gpt-5.6',
-                model_options: {
-                    _option_id: 'openrouter-text',
-                    provider_require_parameters: true,
-                    provider_allow_fallbacks: false,
-                    provider_order: ['anthropic'],
-                },
-            });
             try {
+                const { body, headers } = await capturedRequest(driver, {
+                    model: 'anthropic/claude-sonnet-4.6',
+                    prompt_cache_key: 'agent-run-99',
+                    model_options: {
+                        _option_id: 'openrouter-text',
+                        provider_require_parameters: true,
+                        provider_allow_fallbacks: false,
+                        provider_order: ['anthropic'],
+                    },
+                });
                 expect(body.provider).toEqual({
                     require_parameters: true,
                     allow_fallbacks: false,
                     order: ['anthropic'],
                 });
+                expect(body.prompt_cache_key).toBe('agent-run-99');
+                expect(body.session_id).toBe('agent-run-99');
+                expect(body.cache_control).toEqual({ type: 'ephemeral' });
                 expect(headers.get('X-OpenRouter-Title')).toBe('Test App');
                 expect(headers.get('HTTP-Referer')).toBe('https://app.example');
+
+                const nonAnthropic = await capturedRequest(driver, {
+                    model: 'openai/gpt-5.6',
+                    prompt_cache_key: 'agent-run-99',
+                });
+                expect(nonAnthropic.body.session_id).toBe('agent-run-99');
+                expect(nonAnthropic.body.cache_control).toBeUndefined();
+
+                const explicitTtl = await capturedRequest(driver, {
+                    model: 'anthropic/claude-sonnet-4.6',
+                    model_options: {
+                        _option_id: 'openrouter-text',
+                        cache_enabled: true,
+                        cache_ttl: '1h',
+                    },
+                });
+                expect(explicitTtl.body.cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
             } finally {
                 driver.destroy();
             }

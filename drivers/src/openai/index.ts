@@ -444,6 +444,7 @@ export class OpenAIResponsesProtocol {
             options.model_options?._option_id !== undefined &&
             options.model_options?._option_id !== 'openai-text' &&
             options.model_options?._option_id !== 'openai-thinking' &&
+            options.model_options?._option_id !== 'openrouter-text' &&
             options.model_options?._option_id !== 'bedrock-mantle-responses' &&
             options.model_options?._option_id !== 'text-fallback'
         ) {
@@ -603,6 +604,7 @@ export class OpenAIResponsesProtocol {
             options.model_options?._option_id !== undefined &&
             options.model_options?._option_id !== 'openai-text' &&
             options.model_options?._option_id !== 'openai-thinking' &&
+            options.model_options?._option_id !== 'openrouter-text' &&
             options.model_options?._option_id !== 'bedrock-mantle-responses' &&
             options.model_options?._option_id !== 'text-fallback'
         ) {

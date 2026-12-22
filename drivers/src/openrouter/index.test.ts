@@ -477,6 +477,286 @@ describe('OpenRouterDriver native SDK transport', () => {
         );
         expect(send.mock.calls[1][0].chatRequest.cacheControl).toBeUndefined();
         expect(send.mock.calls[1][0].chatRequest.promptCacheKey).toBe('agent-run-123');
+
+        // Explicit cache_enabled=false suppresses cacheControl even for Anthropic Claude
+        await driver.requestTextCompletion(
+            { messages: [{ role: 'user', content: 'hello' }] },
+            {
+                model: 'anthropic/claude-haiku-5.5',
+                prompt_cache_key: 'agent-run-123',
+                model_options: { _option_id: 'openrouter-text', cache_enabled: false },
+            },
+        );
+        expect(send.mock.calls[2][0].chatRequest.cacheControl).toBeUndefined();
+
+        // Explicit cache_enabled=true with cache_ttl forwards TTL on any OpenRouter model
+        await driver.requestTextCompletion(
+            { messages: [{ role: 'user', content: 'hello' }] },
+            {
+                model: 'anthropic/claude-sonnet-4.6',
+                model_options: { _option_id: 'openrouter-text', cache_enabled: true, cache_ttl: '1h' },
+            },
+        );
+        expect(send.mock.calls[3][0].chatRequest.cacheControl).toEqual({ type: 'ephemeral', ttl: '1h' });
+    });
+
+    it('preserves and replays reasoning_details across multi-turn non-streaming tool calls', async () => {
+        const driver = new OpenRouterDriver({ apiKey: 'test-key' });
+        const reasoningDetails = [
+            {
+                type: 'reasoning.text' as const,
+                text: 'Need weather lookup',
+                signature: 'sig_abc123',
+                index: 0,
+            },
+        ];
+        const send = vi
+            .fn()
+            .mockResolvedValueOnce({
+                id: 'gen-1',
+                object: 'chat.completion' as const,
+                created: 1,
+                model: 'anthropic/claude-sonnet-4.6',
+                choices: [
+                    {
+                        index: 0,
+                        finishReason: 'tool_calls',
+                        message: {
+                            role: 'assistant' as const,
+                            content: null,
+                            reasoning: 'Need weather lookup',
+                            reasoningDetails,
+                            toolCalls: [
+                                {
+                                    id: 'call_1',
+                                    type: 'function' as const,
+                                    function: { name: 'lookup', arguments: '{"city":"Paris"}' },
+                                },
+                            ],
+                        },
+                    },
+                ],
+                usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+            })
+            .mockResolvedValueOnce({
+                id: 'gen-2',
+                object: 'chat.completion' as const,
+                created: 2,
+                model: 'anthropic/claude-sonnet-4.6',
+                choices: [
+                    {
+                        index: 0,
+                        finishReason: 'stop',
+                        message: { role: 'assistant' as const, content: 'Sunny in Paris' },
+                    },
+                ],
+                usage: { promptTokens: 20, completionTokens: 4, totalTokens: 24 },
+            });
+        setService(driver, { chat: { send } });
+
+        const tools = [{ name: 'lookup', description: 'Lookup weather', input_schema: { type: 'object' as const } }];
+        const turn1 = await driver.execute([{ role: PromptRole.user, content: 'Weather?' }], {
+            model: 'anthropic/claude-sonnet-4.6',
+            tools,
+        });
+        await driver.execute([{ role: PromptRole.tool, tool_use_id: 'call_1', content: '{"temp":22}' }], {
+            model: 'anthropic/claude-sonnet-4.6',
+            tools,
+            conversation: turn1.conversation,
+        });
+
+        const replayedAssistant = send.mock.calls[1][0].chatRequest.messages.find(
+            (msg: { role: string }) => msg.role === 'assistant',
+        );
+        expect(replayedAssistant).toMatchObject({
+            role: 'assistant',
+            reasoningDetails,
+        });
+    });
+
+    it('accumulates streaming reasoning_details deltas and replays them on continuation', async () => {
+        const driver = new OpenRouterDriver({ apiKey: 'test-key' });
+        const chunks = [
+            {
+                id: 'chunk-1',
+                object: 'chat.completion.chunk' as const,
+                created: 1,
+                model: 'anthropic/claude-sonnet-4.6',
+                choices: [
+                    {
+                        index: 0,
+                        finishReason: null,
+                        delta: {
+                            role: 'assistant' as const,
+                            reasoning: 'Step 1. ',
+                            reasoningDetails: [{ type: 'reasoning.text' as const, text: 'Step 1. ', index: 0 }],
+                        },
+                    },
+                ],
+            },
+            {
+                id: 'chunk-2',
+                object: 'chat.completion.chunk' as const,
+                created: 1,
+                model: 'anthropic/claude-sonnet-4.6',
+                choices: [
+                    {
+                        index: 0,
+                        finishReason: null,
+                        delta: {
+                            reasoning: 'Step 2.',
+                            reasoningDetails: [
+                                {
+                                    type: 'reasoning.text' as const,
+                                    text: 'Step 2.',
+                                    signature: 'sig_final',
+                                    index: 0,
+                                },
+                                {
+                                    type: 'reasoning.encrypted' as const,
+                                    data: 'enc_blob_1',
+                                    id: 'enc_1',
+                                    index: 1,
+                                },
+                            ],
+                            toolCalls: [
+                                {
+                                    index: 0,
+                                    id: 'call_1',
+                                    type: 'function' as const,
+                                    function: { name: 'lookup', arguments: '{"city":"Paris"}' },
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            {
+                id: 'chunk-3',
+                object: 'chat.completion.chunk' as const,
+                created: 1,
+                model: 'anthropic/claude-sonnet-4.6',
+                choices: [{ index: 0, finishReason: 'tool_calls', delta: {} }],
+                usage: { promptTokens: 10, completionTokens: 6, totalTokens: 16 },
+            },
+        ];
+        const nativeStream = {
+            cancel: vi.fn(async () => undefined),
+            async *[Symbol.asyncIterator]() {
+                yield* chunks;
+            },
+        };
+        const send = vi
+            .fn()
+            .mockResolvedValueOnce(nativeStream)
+            .mockResolvedValueOnce({
+                id: 'gen-2',
+                object: 'chat.completion' as const,
+                created: 2,
+                model: 'anthropic/claude-sonnet-4.6',
+                choices: [{ index: 0, finishReason: 'stop', message: { role: 'assistant' as const, content: 'Done' } }],
+                usage: { promptTokens: 20, completionTokens: 2, totalTokens: 22 },
+            });
+        setService(driver, { chat: { send } });
+
+        const tools = [{ name: 'lookup', input_schema: { type: 'object' as const } }];
+        const stream = await driver.stream([{ role: PromptRole.user, content: 'Weather?' }], {
+            model: 'anthropic/claude-sonnet-4.6',
+            tools,
+        });
+        for await (const _chunk of stream) {
+            // Drain stream
+        }
+
+        await driver.execute([{ role: PromptRole.tool, tool_use_id: 'call_1', content: '{"temp":22}' }], {
+            model: 'anthropic/claude-sonnet-4.6',
+            tools,
+            conversation: stream.completion?.conversation,
+        });
+
+        const replayedAssistant = send.mock.calls[1][0].chatRequest.messages.find(
+            (msg: { role: string }) => msg.role === 'assistant',
+        );
+        expect(replayedAssistant.reasoningDetails).toEqual([
+            { type: 'reasoning.text', text: 'Step 1. Step 2.', signature: 'sig_final', index: 0 },
+            { type: 'reasoning.encrypted', data: 'enc_blob_1', id: 'enc_1', index: 1 },
+        ]);
+    });
+
+    it('validates the API key via /key instead of the public /models catalog', async () => {
+        const driver = new OpenRouterDriver({ apiKey: 'test-key' });
+        const getCurrentKeyMetadata = vi.fn().mockResolvedValueOnce({ data: { label: 'valid' } });
+        setService(driver, { apiKeys: { getCurrentKeyMetadata } });
+
+        await expect(driver.validateConnection()).resolves.toBe(true);
+        expect(getCurrentKeyMetadata).toHaveBeenCalledTimes(1);
+
+        getCurrentKeyMetadata.mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { statusCode: 401 }));
+        await expect(driver.validateConnection()).resolves.toBe(false);
+    });
+
+    it('paginates multi-page model listings from the SDK iterator', async () => {
+        const driver = new OpenRouterDriver({ apiKey: 'test-key' });
+        const page1 = {
+            result: {
+                data: [
+                    openRouterModel({
+                        id: 'b-lab/model-b',
+                        name: 'Model B',
+                        inputModalities: ['text'],
+                        outputModalities: ['text'],
+                    }),
+                ],
+            },
+        };
+        const page2 = {
+            result: {
+                data: [
+                    openRouterModel({
+                        id: 'a-lab/model-a',
+                        name: 'Model A',
+                        inputModalities: ['text'],
+                        outputModalities: ['text'],
+                    }),
+                ],
+            },
+        };
+        const list = vi.fn(async () => ({
+            ...page1,
+            async *[Symbol.asyncIterator]() {
+                yield page1;
+                yield page2;
+            },
+        }));
+        setService(driver, { models: { list } });
+
+        const models = await driver.listModels();
+        expect(models.map((m) => m.id)).toEqual(['a-lab/model-a', 'b-lab/model-b']);
+    });
+
+    it('surfaces upstream provider metadata on OpenRouter errors', () => {
+        const driver = new OpenRouterDriver({ apiKey: 'test-key' });
+        const upstreamErr = Object.assign(new Error('Provider returned error'), {
+            statusCode: 400,
+            error: {
+                code: 400,
+                message: 'Provider returned error',
+                metadata: {
+                    provider_name: 'Anthropic',
+                    raw: '{"error":{"message":"prompt is too long: 210000 tokens > 200000 maximum"}}',
+                },
+            },
+        });
+        const formatted = driver.formatLlumiverseError(upstreamErr, {
+            provider: driver.provider,
+            model: 'anthropic/claude-sonnet-4.6',
+            operation: 'execute',
+        });
+
+        expect(formatted.retryable).toBe(false);
+        expect(formatted.code).toBe(400);
+        expect(formatted.message).toContain('upstream: Anthropic');
+        expect(formatted.message).toContain('prompt is too long');
     });
 
     it('classifies native request timeouts as retryable', () => {

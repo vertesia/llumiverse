@@ -392,6 +392,17 @@ describe('ModelOptionsSchema', () => {
             }
             expect(ModelOptionsSchema.safeParse({ _option_id, cache_ttl: '1h' }).success).toBe(false);
         }
+        expect(
+            ModelOptionsSchema.safeParse({
+                _option_id: 'openrouter-text',
+                cache_enabled: true,
+                cache_ttl: '1h',
+            }).success,
+        ).toBe(true);
+        expect(ModelOptionsSchema.safeParse({ _option_id: 'openrouter-text', cache_enabled: false }).success).toBe(
+            true,
+        );
+        expect(ModelOptionsSchema.safeParse({ _option_id: 'openrouter-text', cache_ttl: '5m' }).success).toBe(true);
         expect(ModelOptionsSchema.safeParse({ _option_id: 'openrouter-text', cache_ttl: '12h' }).success).toBe(false);
     });
 
