@@ -195,6 +195,40 @@ describe('Bedrock Converse Z.AI GLM options', () => {
         expect(converse.mock.calls[0][0]).not.toHaveProperty('additionalModelRequestFields');
     });
 
+    it('keeps the provider cache default for GPT behind an application inference profile', async () => {
+        const arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/gpt-custom-format';
+        const getInferenceProfile = vi.fn(async () => ({
+            models: [{ modelArn: 'arn:aws:bedrock:us-east-1::foundation-model/openai.gpt-6.1-terra' }],
+        }));
+        const { driver, converse } = profileDriver(getInferenceProfile);
+        const options = { model: arn, model_options: { _option_id: 'bedrock-converse' as const, max_tokens: 100 } };
+        const prompt: ConverseRequest = {
+            modelId: arn,
+            system: [{ text: 'Classify the document.' }],
+            messages: [{ role: 'user', content: [{ text: 'hello' }] }],
+        };
+
+        await driver.requestTextCompletion(prompt, options);
+
+        // The layout decides from the model name only, so it adds no control-plane call to the request.
+        expect(getInferenceProfile).not.toHaveBeenCalled();
+        expect(converse.mock.calls[0][0]).not.toHaveProperty('additionalModelRequestFields');
+        expect(converse.mock.calls[0][0].system).toEqual([{ text: 'Classify the document.' }]);
+    });
+
+    it('sends no GLM effort field behind a resolved profile when no effort is supplied', async () => {
+        const arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/glm-no-effort';
+        const getInferenceProfile = vi.fn(async () => ({
+            models: [{ modelArn: 'arn:aws:bedrock:us-east-1::foundation-model/zai.glm-5.4' }],
+        }));
+        const { driver, converse } = profileDriver(getInferenceProfile);
+        const options = { model: arn, model_options: { _option_id: 'bedrock-converse' as const, max_tokens: 100 } };
+
+        await driver.requestTextCompletion(await driver.createPrompt(segments, options), options);
+
+        expect(converse.mock.calls[0][0].additionalModelRequestFields ?? {}).toEqual({});
+    });
+
     it('logs the effort it cannot send when the profile cannot be read', async () => {
         const arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/unreadable';
         const getInferenceProfile = vi.fn(async (): Promise<{ models: { modelArn: string }[] }> => {
@@ -329,6 +363,8 @@ describe('Bedrock Converse closed-weight GPT options', () => {
         expect(request.additionalModelRequestFields).toEqual({
             reasoning: { effort: 'high' },
             text: { verbosity: 'low', format: { strict: true } },
+            // GPT-5.6 and later write only the system block of a single prompt to the cache (gpt-prompt-cache.test.ts).
+            ...(model === 'openai.gpt-5.5' ? {} : { prompt_cache_options: { mode: 'explicit' } }),
         });
         expect(request.outputConfig?.textFormat?.structure?.jsonSchema?.schema).toBe(JSON.stringify(result_schema));
     });
@@ -370,7 +406,7 @@ describe('Bedrock Converse closed-weight GPT options', () => {
     it('leaves reasoning to provider defaults when effort is unset', () => {
         const driver = new BedrockDriver({ region: 'us-east-1' });
         const request = driver.preparePayload({ modelId: undefined, messages: [] }, { model: 'us.openai.gpt-6.1-sol' });
-        expect(request.additionalModelRequestFields).toBeUndefined();
+        expect(request.additionalModelRequestFields).not.toHaveProperty('reasoning');
     });
 });
 
