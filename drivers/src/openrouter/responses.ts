@@ -5,15 +5,23 @@ import type { OpenRouterDriverOptions } from '../driver-options.js';
 import type { OpenAIResponsesPolicy } from '../openai/index.js';
 import { OPENAI_COMPATIBLE_RESPONSES_POLICY } from '../openai/openai_responses.js';
 import { ProviderResponsesDriver } from '../openai/provider_responses.js';
+import { resolveOpenRouterSessionId, toOpenRouterCacheControl } from '../shared/openrouter-cache.js';
 import { OpenRouterDriver, toOpenRouterProviderPreferences } from './index.js';
 
 const OPENROUTER_RESPONSES_POLICY: OpenAIResponsesPolicy = {
     ...OPENAI_COMPATIBLE_RESPONSES_POLICY,
-    // OpenRouter takes the same `provider` routing object on Responses as on Chat Completions. The SDK's own schema
-    // writes the SDK's preferences in the wire format.
+    // OpenRouter takes the same `provider` routing object, `session_id` sticky key, and top-level
+    // `cache_control` directive on Responses as on Chat Completions.
     requestBody: (options) => {
         const preferences = toOpenRouterProviderPreferences(options.model_options);
-        return preferences ? { provider: ProviderPreferences$outboundSchema.parse(preferences) } : undefined;
+        const sessionId = resolveOpenRouterSessionId(options);
+        const cacheControl = toOpenRouterCacheControl(options.model, options);
+        if (!preferences && !sessionId && !cacheControl) return undefined;
+        return {
+            ...(preferences ? { provider: ProviderPreferences$outboundSchema.parse(preferences) } : {}),
+            ...(sessionId ? { session_id: sessionId } : {}),
+            ...(cacheControl ? { cache_control: cacheControl } : {}),
+        };
     },
 };
 

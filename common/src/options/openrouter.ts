@@ -59,14 +59,41 @@ const providerRoutingOptions: ModelOptionInfoItem[] = [
     },
 ];
 
+const cacheControlOptions: ModelOptionInfoItem[] = [
+    {
+        name: 'cache_enabled',
+        type: OptionType.boolean,
+        description:
+            'Explicitly enable or disable OpenRouter top-level ephemeral prompt caching (`cache_control`). ' +
+            'When omitted, Anthropic Claude models automatically enable caching during keyed conversations.',
+    },
+];
+
+const cacheTtlOptions: ModelOptionInfoItem[] = [
+    {
+        name: 'cache_ttl',
+        type: OptionType.enum,
+        enum: { '5 minutes (default)': '5m', '1 hour': '1h' },
+        default: '5m',
+        description:
+            "TTL for OpenRouter ephemeral cache breakpoints. '1h' requires extended caching support on the routed upstream.",
+    },
+];
+
 export function getOpenRouterOptions(
     model: string,
     options?: ModelOptions,
     profile: ModelProfile = resolveModelProfile(model, Providers.openrouter),
 ): ModelOptionsInfo {
     const compatible = getOpenAiCompatibleOptions(model, options, profile);
+    const cacheEnabled = (options as OpenRouterTextOptions | undefined)?.cache_enabled;
     return {
         _option_id: 'openrouter-text',
-        options: [...compatible.options.filter((option) => option.name !== 'extra_body'), ...providerRoutingOptions],
+        options: [
+            ...compatible.options.filter((option) => option.name !== 'extra_body'),
+            ...cacheControlOptions,
+            ...(cacheEnabled === true ? cacheTtlOptions : []),
+            ...providerRoutingOptions,
+        ],
     };
 }

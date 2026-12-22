@@ -439,6 +439,8 @@ export const OpenRouterTextOptionsSchema = OpenAiTextOptionsSchema.omit({
 })
     .extend({
         _option_id: z.literal('openrouter-text').optional(),
+        cache_enabled: z.boolean().optional(),
+        cache_ttl: z.enum(['5m', '1h']).optional(),
         provider_sort: z.enum(['price', 'throughput', 'latency', 'exacto']).optional(),
         provider_order: z.array(z.string()).optional(),
         provider_only: z.array(z.string()).optional(),

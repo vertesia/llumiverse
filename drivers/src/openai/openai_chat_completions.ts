@@ -47,6 +47,12 @@ import type { OpenAIChatCompletionsDriverOptions, OpenAIChatCompletionsProtocolO
 import { assertChatCompletionsConversation } from '../shared/conversation-shape.js';
 import { resolveModelListingMetadata } from '../shared/model-listing.js';
 import { resolveOpenAIEffort } from '../shared/model-option-exceptions.js';
+import {
+    isOpenRouterEndpoint,
+    resolveOpenRouterPromptCacheKey,
+    resolveOpenRouterSessionId,
+    toOpenRouterCacheControl,
+} from '../shared/openrouter-cache.js';
 import { logModelRefusal } from '../shared/refusal-log.js';
 import {
     buildResultSchemaInstruction,
@@ -94,6 +100,8 @@ export type OpenAIChatCompletionsMessage = {
     /** Provider-native reasoning fields used by OpenAI-compatible APIs for replay. */
     reasoning_content?: string | null;
     reasoning?: string | null;
+    /** Structured reasoning blocks (e.g. OpenRouter Anthropic thinking signatures / Gemini thought signatures). */
+    reasoning_details?: unknown[];
     /**
      * Set on a user message that holds a tool result with images, written when a turn without tools turns tool
      * messages into text, so its images are still judged as tool-result attachments. Stored only: the request never
@@ -109,6 +117,7 @@ export type OpenAIChatCompletionsRequestMessage = {
     tool_calls?: OpenAIChatCompletionsToolCall[];
     reasoning_content?: string | null;
     reasoning?: string | null;
+    reasoning_details?: unknown[];
 };
 
 export type OpenAIChatCompletionsPayload = Omit<
@@ -131,6 +140,7 @@ type OpenAIChatCompletionsResponseMessage = Omit<
     content?: string | null | OpenAIChatCompletionsContentPart[];
     reasoning_content?: string | null;
     reasoning?: string | null;
+    reasoning_details?: unknown[];
     tool_calls?: OpenAI.Chat.ChatCompletionMessageToolCall[];
 };
 type OpenAIChatCompletionsResponseChoice = Omit<
@@ -153,6 +163,7 @@ type OpenAIChatCompletionsStreamChoiceDelta = {
     refusal?: OpenAI.Chat.ChatCompletionChunk.Choice.Delta['refusal'];
     reasoning_content?: string | null;
     reasoning?: string | null;
+    reasoning_details?: unknown[];
     tool_calls?: Array<{
         index?: number;
         id?: string;
@@ -218,6 +229,7 @@ export function normalizeOpenAIChatCompletionsResponse(
                 refusal: choice.message.refusal,
                 reasoning_content: getOptionalString(choice.message, 'reasoning_content'),
                 reasoning: getOptionalString(choice.message, 'reasoning'),
+                reasoning_details: getOptionalArray(choice.message, 'reasoning_details'),
                 tool_calls: choice.message.tool_calls?.flatMap((toolCall) =>
                     toolCall.type === 'function' ? [toolCall] : [],
                 ),
@@ -248,6 +260,7 @@ export async function* normalizeOpenAIChatCompletionsStream(
                     refusal: choice.delta.refusal,
                     reasoning_content: getOptionalString(choice.delta, 'reasoning_content'),
                     reasoning: getOptionalString(choice.delta, 'reasoning'),
+                    reasoning_details: getOptionalArray(choice.delta, 'reasoning_details'),
                     tool_calls: choice.delta.tool_calls?.map((toolCall) => ({
                         index: toolCall.index,
                         id: toolCall.id,
@@ -265,6 +278,73 @@ function getOptionalString(value: object, key: string): string | null | undefine
     if (!(key in value)) return undefined;
     const candidate = (value as Record<string, unknown>)[key];
     return typeof candidate === 'string' || candidate === null ? candidate : undefined;
+}
+
+function getOptionalArray(value: object, key: string): unknown[] | undefined {
+    if (!(key in value)) return undefined;
+    const candidate = (value as Record<string, unknown>)[key];
+    return Array.isArray(candidate) && candidate.length > 0 ? candidate : undefined;
+}
+
+/**
+ * Merge streaming `reasoning_details` deltas into a replayable assistant message array.
+ * OpenRouter streams `reasoning.text` and `reasoning.summary` blocks incrementally by `index` (and optional `id`),
+ * while `reasoning.encrypted` blocks carry opaque payloads that must never be string-concatenated.
+ */
+function mergeStreamingReasoningDetails(target: unknown[], incoming: unknown[]): void {
+    for (const raw of incoming) {
+        if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+            target.push(raw);
+            continue;
+        }
+        const item = raw as Record<string, unknown>;
+        const type = item.type;
+        const index = typeof item.index === 'number' ? item.index : undefined;
+        const id = typeof item.id === 'string' ? item.id : undefined;
+
+        if (type === 'reasoning.text' || type === 'reasoning.summary') {
+            const match = target.find((entry): entry is Record<string, unknown> => {
+                if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return false;
+                const candidate = entry as Record<string, unknown>;
+                if (candidate.type !== type) return false;
+                if (index !== undefined && candidate.index !== index) return false;
+                if (id !== undefined && typeof candidate.id === 'string' && candidate.id !== id) return false;
+                return index !== undefined || (id !== undefined && candidate.id === id);
+            });
+            if (match) {
+                if (type === 'reasoning.text') {
+                    if (typeof item.text === 'string') {
+                        match.text = typeof match.text === 'string' ? match.text + item.text : item.text;
+                    }
+                    if (typeof item.signature === 'string' && item.signature) {
+                        if (!match.signature) {
+                            match.signature = item.signature;
+                        } else if (match.signature !== item.signature) {
+                            match.signature = `${String(match.signature)}${item.signature}`;
+                        }
+                    }
+                } else if (typeof item.summary === 'string') {
+                    match.summary = typeof match.summary === 'string' ? match.summary + item.summary : item.summary;
+                }
+                if (id !== undefined && !match.id) match.id = id;
+                if (item.format !== undefined && match.format == null) match.format = item.format;
+                continue;
+            }
+        } else if (type === 'reasoning.encrypted') {
+            const duplicate = target.some((entry) => {
+                if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return false;
+                const candidate = entry as Record<string, unknown>;
+                return (
+                    candidate.type === 'reasoning.encrypted' &&
+                    candidate.index === item.index &&
+                    candidate.id === item.id &&
+                    candidate.data === item.data
+                );
+            });
+            if (duplicate) continue;
+        }
+        target.push({ ...item });
+    }
 }
 
 type StreamChunk = string | Uint8Array;
@@ -347,8 +427,19 @@ function getOpenAIChatReasoningReplayPolicy(model: string | undefined): OpenAICh
 }
 
 function withoutOpenAIChatReasoning(message: OpenAIChatCompletionsMessage): OpenAIChatCompletionsMessage {
-    if (message.reasoning_content === undefined && message.reasoning === undefined) return message;
-    const { reasoning_content: _reasoningContent, reasoning: _reasoning, ...rest } = message;
+    if (
+        message.reasoning_content === undefined &&
+        message.reasoning === undefined &&
+        message.reasoning_details === undefined
+    ) {
+        return message;
+    }
+    const {
+        reasoning_content: _reasoningContent,
+        reasoning: _reasoning,
+        reasoning_details: _reasoningDetails,
+        ...rest
+    } = message;
     return rest;
 }
 
@@ -939,6 +1030,9 @@ export function convertToOpenAIChatCompletionsMessages(
         if (msg.reasoning !== undefined) {
             result.reasoning = msg.reasoning;
         }
+        if (msg.reasoning_details?.length) {
+            result.reasoning_details = msg.reasoning_details;
+        }
 
         if (msg.content === null) {
             result.content = null;
@@ -1067,12 +1161,15 @@ function finalizeOpenAIChatCompletionsConversation(
     const hasActiveReasoningToolTurn =
         reasoningPolicy === 'active_tool_turn' &&
         !!latestAssistant?.tool_calls?.length &&
-        (latestAssistant.reasoning_content != null || latestAssistant.reasoning != null);
+        (latestAssistant.reasoning_content != null ||
+            latestAssistant.reasoning != null ||
+            !!latestAssistant.reasoning_details?.length);
     const hasReasoningToolHistory =
         reasoningPolicy === 'full_tool_history' &&
         conversation.messages.some(
             (message) =>
-                !!message.tool_calls?.length && (message.reasoning_content != null || message.reasoning != null),
+                !!message.tool_calls?.length &&
+                (message.reasoning_content != null || message.reasoning != null || !!message.reasoning_details?.length),
         );
     if (hasActiveReasoningToolTurn || hasReasoningToolHistory) {
         return conversation;
@@ -1367,6 +1464,7 @@ export abstract class OpenAIChatCompletionsProtocol<DriverT> {
             content: message.content ?? null,
             reasoning_content: message.reasoning_content,
             reasoning: message.reasoning,
+            ...(message.reasoning_details?.length ? { reasoning_details: message.reasoning_details } : {}),
         };
 
         if (tool_use && tool_use.length > 0 && message.tool_calls) {
@@ -1431,6 +1529,7 @@ export abstract class OpenAIChatCompletionsProtocol<DriverT> {
         let nativeContent = '';
         let nativeReasoningContent: string | undefined;
         let nativeReasoning: string | undefined;
+        const nativeReasoningDetails: unknown[] = [];
         const nativeToolCalls = new Map<
             number,
             { id: string; type: 'function'; function: { name: string; arguments: string } }
@@ -1460,6 +1559,9 @@ export abstract class OpenAIChatCompletionsProtocol<DriverT> {
                 if (includeThoughts && delta.reasoning) {
                     chunkResults.unshift({ type: 'thoughts', value: delta.reasoning });
                 }
+            }
+            if (delta?.reasoning_details?.length) {
+                mergeStreamingReasoningDetails(nativeReasoningDetails, delta.reasoning_details);
             }
 
             let toolUseChunks: StreamingOpenAIToolUse[] | undefined;
@@ -1524,6 +1626,7 @@ export abstract class OpenAIChatCompletionsProtocol<DriverT> {
                     content: nativeContent || null,
                     ...(nativeReasoningContent !== undefined && { reasoning_content: nativeReasoningContent }),
                     ...(nativeReasoning !== undefined && { reasoning: nativeReasoning }),
+                    ...(nativeReasoningDetails.length > 0 && { reasoning_details: nativeReasoningDetails }),
                     ...(nativeToolCalls.size > 0 && {
                         tool_calls: [...nativeToolCalls.entries()]
                             .sort(([left], [right]) => left - right)
@@ -1729,6 +1832,7 @@ function toOpenAISDKMessage(message: OpenAIChatCompletionsRequestMessage): OpenA
                 tool_calls: message.tool_calls,
                 reasoning_content: message.reasoning_content,
                 reasoning: message.reasoning,
+                ...(message.reasoning_details?.length ? { reasoning_details: message.reasoning_details } : {}),
             } as OpenAI.Chat.ChatCompletionAssistantMessageParam;
         case 'developer':
         case 'system':
@@ -1937,6 +2041,47 @@ export abstract class OpenAISDKChatCompletionsDriverBase<
 export class OpenAIChatCompletionsDriver extends OpenAISDKChatCompletionsDriverBase<OpenAIChatCompletionsDriverConfig> {
     readonly provider = Providers.openai_compatible;
     service: OpenAI;
+    private readonly isOpenRouterTarget: boolean;
+
+    override async _postChatCompletion(
+        payload: OpenAIChatCompletionsPayload,
+        options: ExecutionOptions,
+        signal?: AbortSignal,
+    ): Promise<OpenAIChatCompletionsResponse> {
+        return super._postChatCompletion(this.withOpenRouterCompatibilityFields(payload, options), options, signal);
+    }
+
+    override async _postChatCompletionStream(
+        payload: OpenAIChatCompletionsPayload,
+        options: ExecutionOptions,
+        signal?: AbortSignal,
+    ): Promise<ReadableStream> {
+        return super._postChatCompletionStream(
+            this.withOpenRouterCompatibilityFields(payload, options),
+            options,
+            signal,
+        );
+    }
+
+    private withOpenRouterCompatibilityFields(
+        payload: OpenAIChatCompletionsPayload,
+        options: ExecutionOptions,
+    ): OpenAIChatCompletionsPayload {
+        if (!this.isOpenRouterTarget) return payload;
+        const promptCacheKey = resolveOpenRouterPromptCacheKey(options);
+        const sessionId = resolveOpenRouterSessionId(options);
+        const cacheControl = toOpenRouterCacheControl(payload.model, options);
+        if (!promptCacheKey && !sessionId && !cacheControl) return payload;
+        return {
+            ...payload,
+            extra_body: {
+                ...(promptCacheKey ? { prompt_cache_key: promptCacheKey } : {}),
+                ...(sessionId ? { session_id: sessionId } : {}),
+                ...(cacheControl ? { cache_control: cacheControl } : {}),
+                ...payload.extra_body,
+            },
+        };
+    }
 
     override async execute(
         segments: PromptSegment[],
@@ -1973,6 +2118,13 @@ export class OpenAIChatCompletionsDriver extends OpenAISDKChatCompletionsDriverB
 
     constructor(options: OpenAIChatCompletionsDriverConfig) {
         super(options);
+        this.isOpenRouterTarget = isOpenRouterEndpoint(options.endpoint);
+        if (this.isOpenRouterTarget) {
+            this.logger.info(
+                { endpoint: options.endpoint },
+                '[OpenAIChatCompletions] OpenRouter endpoint configured via openai_compatible; consider migrating to the native openrouter provider for routing preferences and full catalog metadata',
+            );
+        }
         this.service = new OpenAI({
             apiKey: options.apiKey,
             ...NON_OPENAI_ACCOUNT_OPTIONS,

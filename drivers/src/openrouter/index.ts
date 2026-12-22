@@ -7,18 +7,22 @@ import {
     type ExecutionOptions,
     isDedicatedInferenceModel,
     isEmbeddingModel,
+    LlumiverseError,
+    type LlumiverseErrorContext,
     ModelType,
     normalizeEmbeddingsOptions,
     Providers,
 } from '@llumiverse/core';
 import { HTTPClient, OpenRouter } from '@openrouter/sdk';
 import type {
+    ChatAssistantMessage,
     ChatContentItems,
     ChatFunctionTool,
     ChatMessages,
     ChatRequest,
     ChatResult,
     ChatStreamChunk,
+    ChatStreamChunkMetadata,
     ChatUsage,
     Model as OpenRouterModel,
     ProviderPreferences,
@@ -35,8 +39,16 @@ import {
     preserveOpenAIChatCompletionsOriginalResponse,
 } from '../openai/openai_chat_completions.js';
 import { resolveModelListingMetadata } from '../shared/model-listing.js';
+import {
+    resolveOpenRouterPromptCacheKey,
+    resolveOpenRouterSessionId,
+    toOpenRouterCacheControl,
+} from '../shared/openrouter-cache.js';
 
 export type { OpenRouterDriverOptions } from '../driver-options.js';
+
+const MAX_MODEL_LIST_PAGES = 10;
+const MAX_UPSTREAM_RAW_DETAIL_LENGTH = 500;
 
 /** OpenRouter transport backed by the provider's native TypeScript SDK. */
 export class OpenRouterDriver extends OpenAIChatCompletionsDriverBase<OpenRouterDriverOptions> {
@@ -95,7 +107,8 @@ export class OpenRouterDriver extends OpenAIChatCompletionsDriverBase<OpenRouter
 
     async listModels(): Promise<AIModel[]> {
         const page = await this.service.models.list({ limit: 1_000 });
-        return page.result.data
+        const rawModels = await collectOpenRouterModels(page);
+        return rawModels
             .filter((model) => isOpenRouterChatModel(model, this.provider))
             .map((model) => {
                 const metadata = resolveModelListingMetadata(model.id, this.provider, {
@@ -121,11 +134,28 @@ export class OpenRouterDriver extends OpenAIChatCompletionsDriverBase<OpenRouter
 
     async validateConnection(): Promise<boolean> {
         try {
-            await this.service.models.list({ limit: 1 });
+            // `/api/v1/models` is public and returns 200 even with an invalid key; `/api/v1/key` validates auth.
+            await this.service.apiKeys.getCurrentKeyMetadata();
             return true;
         } catch {
             return false;
         }
+    }
+
+    override formatLlumiverseError(error: unknown, context: LlumiverseErrorContext): LlumiverseError {
+        const formatted = super.formatLlumiverseError(error, context);
+        const upstreamDetail = extractOpenRouterUpstreamErrorDetail(error);
+        if (!upstreamDetail || formatted.message.includes(upstreamDetail)) {
+            return formatted;
+        }
+        return new LlumiverseError(
+            `${formatted.message} — ${upstreamDetail}`,
+            formatted.retryable,
+            formatted.context,
+            formatted.originalError,
+            formatted.code,
+            formatted.name,
+        );
     }
 
     async generateEmbeddings(options: EmbeddingsOptions): Promise<EmbeddingsResult> {
@@ -232,15 +262,6 @@ function mediaFormat(mimeType: string): string {
     return mimeType.split('/')[1] ?? mimeType;
 }
 
-function shouldEnableOpenRouterCacheControl(model: string, options: ExecutionOptions): boolean {
-    const modelOptions = options.model_options as { cache_enabled?: boolean } | undefined;
-    if (modelOptions?.cache_enabled === true) return true;
-    if (modelOptions?.cache_enabled === false) return false;
-    // Anthropic models on OpenRouter require top-level `cache_control: { type: 'ephemeral' }`
-    // to activate prompt caching (0% -> 100% cache hit); auto-enable when a conversation cache key is supplied.
-    return options.prompt_cache_key !== undefined && model.toLowerCase().startsWith('anthropic/claude');
-}
-
 function toOpenRouterRequest(
     payload: OpenAIChatCompletionsPayload,
     stream: false,
@@ -256,8 +277,9 @@ function toOpenRouterRequest(
     stream: boolean,
     options: ExecutionOptions,
 ): ChatRequest {
-    const promptCacheKey = options.prompt_cache_key;
-    const enableCacheControl = shouldEnableOpenRouterCacheControl(payload.model, options);
+    const promptCacheKey = resolveOpenRouterPromptCacheKey(options);
+    const sessionId = resolveOpenRouterSessionId(options);
+    const cacheControl = toOpenRouterCacheControl(payload.model, options);
     return {
         model: payload.model,
         messages: payload.messages.map(toOpenRouterMessage),
@@ -275,8 +297,9 @@ function toOpenRouterRequest(
         parallelToolCalls: payload.parallel_tool_calls,
         responseFormat: toOpenRouterResponseFormat(payload.response_format),
         provider: toOpenRouterProviderPreferences(options.model_options),
-        ...(promptCacheKey ? { promptCacheKey, sessionId: promptCacheKey } : {}),
-        ...(enableCacheControl ? { cacheControl: { type: 'ephemeral' } } : {}),
+        ...(promptCacheKey ? { promptCacheKey } : {}),
+        ...(sessionId ? { sessionId } : {}),
+        ...(cacheControl ? { cacheControl } : {}),
         stream,
         ...(stream ? { streamOptions: { includeUsage: true } } : {}),
     } as ChatRequest;
@@ -308,6 +331,9 @@ function toOpenRouterMessage(message: OpenAIChatCompletionsRequestMessage): Chat
                 role: 'assistant',
                 content,
                 reasoning: message.reasoning ?? message.reasoning_content,
+                ...(message.reasoning_details?.length
+                    ? { reasoningDetails: message.reasoning_details as ChatAssistantMessage['reasoningDetails'] }
+                    : {}),
                 toolCalls: message.tool_calls?.map((toolCall) => ({
                     id: toolCall.id,
                     type: 'function',
@@ -402,6 +428,9 @@ function normalizeOpenRouterResponse(response: ChatResult): OpenAIChatCompletion
                 content: fromOpenRouterContent(choice.message.content),
                 refusal: choice.message.refusal,
                 reasoning: choice.message.reasoning,
+                ...(choice.message.reasoningDetails?.length
+                    ? { reasoning_details: choice.message.reasoningDetails }
+                    : {}),
                 tool_calls: choice.message.toolCalls?.map((toolCall) => ({
                     id: toolCall.id,
                     type: 'function',
@@ -418,7 +447,7 @@ async function* normalizeOpenRouterStream(
 ): AsyncIterable<OpenAIChatCompletionsStreamResponse> {
     for await (const chunk of stream) {
         if (chunk.error) {
-            throw new OpenRouterStreamError(chunk.error.message, chunk.error.code);
+            throw new OpenRouterStreamError(chunk.error.message, chunk.error.code, chunk.error.metadata);
         }
         yield {
             id: chunk.id,
@@ -436,6 +465,9 @@ async function* normalizeOpenRouterStream(
                     content: choice.delta.content,
                     refusal: choice.delta.refusal,
                     reasoning: choice.delta.reasoning,
+                    ...(choice.delta.reasoningDetails?.length
+                        ? { reasoning_details: choice.delta.reasoningDetails }
+                        : {}),
                     tool_calls: choice.delta.toolCalls?.map((toolCall) => ({
                         index: toolCall.index,
                         id: toolCall.id,
@@ -516,6 +548,24 @@ function supplementsResultSchemaInPrompt(model: string): boolean {
     return /(?:^|\/)glm-5\.3(?:$|[-:])/i.test(model) || /^minimax\//i.test(model);
 }
 
+type OpenRouterModelPage = { result: { data: OpenRouterModel[] } };
+
+async function collectOpenRouterModels(
+    page: OpenRouterModelPage & Partial<AsyncIterable<OpenRouterModelPage>>,
+): Promise<OpenRouterModel[]> {
+    if (typeof page[Symbol.asyncIterator] !== 'function') {
+        return page.result.data;
+    }
+    const rawModels: OpenRouterModel[] = [];
+    let pageCount = 0;
+    for await (const nextPage of page as AsyncIterable<OpenRouterModelPage>) {
+        rawModels.push(...nextPage.result.data);
+        pageCount++;
+        if (pageCount >= MAX_MODEL_LIST_PAGES) break;
+    }
+    return rawModels;
+}
+
 function isOpenRouterChatModel(model: OpenRouterModel, provider: Providers): boolean {
     return (
         model.architecture.outputModalities.includes('text') &&
@@ -531,12 +581,42 @@ function isOpenRouterChatModel(model: OpenRouterModel, provider: Providers): boo
     );
 }
 
+function extractOpenRouterUpstreamErrorDetail(error: unknown): string | undefined {
+    if (typeof error !== 'object' || error === null) return undefined;
+    const nested = (error as { error?: { metadata?: Record<string, unknown> | null } }).error;
+    const metadata = nested?.metadata ?? (error as { metadata?: Record<string, unknown> | null }).metadata;
+    if (!metadata || typeof metadata !== 'object') return undefined;
+
+    const providerName = typeof metadata.provider_name === 'string' ? metadata.provider_name.trim() : '';
+    const providerCode = typeof metadata.providerCode === 'string' ? metadata.providerCode.trim() : '';
+    const raw =
+        typeof metadata.raw === 'string'
+            ? metadata.raw.trim()
+            : metadata.raw !== undefined && metadata.raw !== null
+              ? JSON.stringify(metadata.raw)
+              : '';
+
+    const parts: string[] = [];
+    if (providerName) parts.push(`upstream: ${providerName}`);
+    if (providerCode) parts.push(`provider_code: ${providerCode}`);
+    if (raw) {
+        const clipped =
+            raw.length > MAX_UPSTREAM_RAW_DETAIL_LENGTH ? `${raw.slice(0, MAX_UPSTREAM_RAW_DETAIL_LENGTH)}...` : raw;
+        parts.push(clipped);
+    }
+    return parts.length > 0 ? parts.join(' | ') : undefined;
+}
+
 class OpenRouterStreamError extends Error {
     readonly statusCode: number;
+    readonly type?: string;
+    readonly metadata?: ChatStreamChunkMetadata;
 
-    constructor(message: string, statusCode: number) {
+    constructor(message: string, statusCode: number, metadata?: ChatStreamChunkMetadata) {
         super(message);
         this.name = 'OpenRouterStreamError';
         this.statusCode = statusCode;
+        this.type = metadata?.errorType;
+        this.metadata = metadata;
     }
 }

@@ -2,6 +2,11 @@ import { type AIModel, isDedicatedInferenceModel, isEmbeddingModel, ModelType, P
 import OpenAI from 'openai';
 import type { OpenAIResponsesDriverOptions } from '../driver-options.js';
 import { resolveModelListingMetadata } from '../shared/model-listing.js';
+import {
+    isOpenRouterEndpoint,
+    resolveOpenRouterSessionId,
+    toOpenRouterCacheControl,
+} from '../shared/openrouter-cache.js';
 import { OpenAIResponsesDriverBase, type OpenAIResponsesPolicy } from './index.js';
 import { NON_OPENAI_ACCOUNT_OPTIONS } from './openai_compatible.js';
 
@@ -30,7 +35,7 @@ export const OPENAI_COMPATIBLE_RESPONSES_POLICY: OpenAIResponsesPolicy = {
 export class OpenAIResponsesDriver extends OpenAIResponsesDriverBase {
     service: OpenAI;
     readonly provider = Providers.openai_compatible;
-    override readonly responsesPolicy = OPENAI_COMPATIBLE_RESPONSES_POLICY;
+    override readonly responsesPolicy: OpenAIResponsesPolicy;
 
     constructor(opts: OpenAIResponsesDriverOptions) {
         super(opts);
@@ -41,6 +46,27 @@ export class OpenAIResponsesDriver extends OpenAIResponsesDriverBase {
 
         if (!opts.endpoint) {
             throw new Error('endpoint is required for OpenAI-compatible driver');
+        }
+
+        if (isOpenRouterEndpoint(opts.endpoint)) {
+            this.logger.info(
+                { endpoint: opts.endpoint },
+                '[OpenAIResponses] OpenRouter endpoint configured via openai_compatible; consider migrating to the native openrouter provider for routing preferences and full catalog metadata',
+            );
+            this.responsesPolicy = {
+                ...OPENAI_COMPATIBLE_RESPONSES_POLICY,
+                requestBody: (options) => {
+                    const sessionId = resolveOpenRouterSessionId(options);
+                    const cacheControl = toOpenRouterCacheControl(options.model, options);
+                    if (!sessionId && !cacheControl) return undefined;
+                    return {
+                        ...(sessionId ? { session_id: sessionId } : {}),
+                        ...(cacheControl ? { cache_control: cacheControl } : {}),
+                    };
+                },
+            };
+        } else {
+            this.responsesPolicy = OPENAI_COMPATIBLE_RESPONSES_POLICY;
         }
 
         this.service = new OpenAI({
