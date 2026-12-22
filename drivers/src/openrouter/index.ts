@@ -7,6 +7,7 @@ import {
     type ExecutionOptions,
     isDedicatedInferenceModel,
     isEmbeddingModel,
+    isOpenAIGptVersionGTE,
     ModelType,
     normalizeEmbeddingsOptions,
     Providers,
@@ -73,7 +74,7 @@ export class OpenRouterDriver extends OpenAIChatCompletionsDriverBase<OpenRouter
         signal?: AbortSignal,
     ): Promise<OpenAIChatCompletionsResponse> {
         const response = await this.service.chat.send(
-            { chatRequest: toOpenRouterRequest(payload, false, options.model_options) },
+            { chatRequest: toOpenRouterRequest(payload, false, options) },
             this.getOpenRouterRequestOptions(options, signal),
         );
         const result = asOpenRouterChatResult(response);
@@ -86,7 +87,7 @@ export class OpenRouterDriver extends OpenAIChatCompletionsDriverBase<OpenRouter
         signal?: AbortSignal,
     ): Promise<ReadableStream> {
         const response = await this.service.chat.send(
-            { chatRequest: toOpenRouterRequest(payload, true, options.model_options) },
+            { chatRequest: toOpenRouterRequest(payload, true, options) },
             this.getOpenRouterRequestOptions(options, signal),
         );
         const stream = asOpenRouterChatStream(response);
@@ -235,21 +236,23 @@ function mediaFormat(mimeType: string): string {
 function toOpenRouterRequest(
     payload: OpenAIChatCompletionsPayload,
     stream: false,
-    modelOptions: ExecutionOptions['model_options'],
+    options: ExecutionOptions,
 ): ChatRequest & { stream: false };
 function toOpenRouterRequest(
     payload: OpenAIChatCompletionsPayload,
     stream: true,
-    modelOptions: ExecutionOptions['model_options'],
+    options: ExecutionOptions,
 ): ChatRequest & { stream: true };
 function toOpenRouterRequest(
     payload: OpenAIChatCompletionsPayload,
     stream: boolean,
-    modelOptions: ExecutionOptions['model_options'],
+    options: ExecutionOptions,
 ): ChatRequest {
+    const messages = payload.messages.map(toOpenRouterMessage);
+    const singlePromptCache = useOpenRouterGptSinglePromptCache(payload, options);
     return {
         model: payload.model,
-        messages: payload.messages.map(toOpenRouterMessage),
+        messages: singlePromptCache ? withSystemCacheBreakpoint(messages) : messages,
         maxTokens: payload.max_tokens ?? undefined,
         temperature: payload.temperature ?? undefined,
         topP: payload.top_p ?? undefined,
@@ -263,10 +266,50 @@ function toOpenRouterRequest(
         toolChoice: payload.tool_choice as ChatRequest['toolChoice'],
         parallelToolCalls: payload.parallel_tool_calls,
         responseFormat: toOpenRouterResponseFormat(payload.response_format),
-        provider: toOpenRouterProviderPreferences(modelOptions),
+        provider: toOpenRouterProviderPreferences(options.model_options),
+        ...(singlePromptCache ? { promptCacheOptions: { mode: 'explicit' } } : {}),
         stream,
         ...(stream ? { streamOptions: { includeUsage: true } } : {}),
     } as ChatRequest;
+}
+
+/**
+ * Whether a GPT-5.6 or later request gets the single-prompt cache layout of the OpenAI Responses driver
+ * (`configureOpenAIPromptCaching` in `openai/index.ts`). By default GPT writes the whole prompt to the cache and bills
+ * it at the cache-write rate, so a prompt sent once pays that rate on every token without a later read.
+ *
+ * Exception to provider defaults: a single prompt without `prompt_cache_key` gets `prompt_cache_options` explicit mode
+ * with a breakpoint after the leading system/developer messages, so only the instructions shared by every call of an
+ * interaction are written. OpenRouter documents both fields for GPT-5.6 and newer on its Chat API. Conversations and
+ * keyed prompts keep the default mode, whose cache follows the growing history, and so does a request with
+ * `cache_enabled: false`, which turns off every cache marker the driver adds.
+ */
+function useOpenRouterGptSinglePromptCache(payload: OpenAIChatCompletionsPayload, options: ExecutionOptions): boolean {
+    if (!isOpenAIGptVersionGTE(payload.model, 5, 6)) return false;
+    if ((options.model_options as { cache_enabled?: boolean } | undefined)?.cache_enabled === false) return false;
+    if (options.prompt_cache_key !== undefined || options.conversation != null) return false;
+    return !payload.messages.some((message) => message.role === 'assistant' || message.role === 'tool');
+}
+
+/** Marks the last text block of the leading system/developer messages as the end of the cached prefix. */
+function withSystemCacheBreakpoint(messages: ChatMessages[]): ChatMessages[] {
+    let last = -1;
+    while (last + 1 < messages.length && ['system', 'developer'].includes(messages[last + 1].role)) last++;
+    // The last message is the part that changes between calls; a breakpoint there would only write it.
+    if (last < 0 || last >= messages.length - 1) return messages;
+    const message = messages[last] as Extract<ChatMessages, { role: 'system' | 'developer' }>;
+    const blocks =
+        typeof message.content === 'string' ? [{ type: 'text' as const, text: message.content }] : message.content;
+    if (blocks.length === 0) return messages;
+    const marked = [...messages];
+    marked[last] = {
+        ...message,
+        content: [
+            ...blocks.slice(0, -1),
+            { ...blocks[blocks.length - 1], promptCacheBreakpoint: { mode: 'explicit' } },
+        ],
+    } as ChatMessages;
+    return marked;
 }
 
 export function toOpenRouterProviderPreferences(
