@@ -73,13 +73,49 @@ describe('Claude stops after tool calls', () => {
         expect(lastMessage(completion.conversation)).toEqual({ role: 'assistant', content: truncated.content });
     });
 
-    it('returns no tool calls when the output failed its schema, and keeps the turn on record', async () => {
+    it('returns no tool calls when the output failed its schema, and leaves the reply out of the history', async () => {
         const failed = message('schema_enforcement_failed', [preamble, searchCall, thinkCall]);
         const completion = await executeClaudeCompletion(clientFor(failed), prompt, { model: 'claude-test' });
 
         expect(completion.finish_reason).toBe('schema_enforcement_failed');
         expect(completion.tool_use).toBeUndefined();
-        expect(lastMessage(completion.conversation)).toEqual({ role: 'assistant', content: failed.content });
+        // The request can be sent again as it was: the history ends with the user's turn.
+        expect((completion.conversation as ClaudePrompt).messages).toEqual(prompt.messages);
+    });
+
+    it('streams a schema failure with no tool calls and leaves the reply out of the history', async () => {
+        const failed = message('schema_enforcement_failed', [preamble, searchCall]);
+        const events = [
+            { type: 'message_start', message: { ...failed, content: [], stop_reason: null, stop_details: null } },
+            { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } },
+            { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: preamble.text } },
+            { type: 'content_block_stop', index: 0 },
+            {
+                type: 'content_block_start',
+                index: 1,
+                content_block: { type: 'tool_use', id: 'toolu_search', name: 'search', input: {} },
+            },
+            // The non-matching call's block can stay open: no content_block_stop for it.
+            {
+                type: 'content_block_delta',
+                index: 1,
+                delta: { type: 'input_json_delta', partial_json: '{"query":"expenses' },
+            },
+            {
+                type: 'message_delta',
+                delta: { stop_reason: 'schema_enforcement_failed', stop_sequence: null, stop_details: null },
+                usage: { output_tokens: 3 },
+            },
+            { type: 'message_stop' },
+        ] as unknown as RawMessageStreamEvent[];
+        const stream = await streamClaudeCompletion(clientFor(failed, events), prompt, { model: 'claude-test' });
+        const chunks = [];
+        for await (const chunk of stream) chunks.push(chunk);
+
+        expect(chunks.map((chunk) => (chunk as { finish_reason?: string }).finish_reason)).toContain(
+            'schema_enforcement_failed',
+        );
+        expect((await stream.finalizeConversation?.()) as ClaudePrompt).toMatchObject({ messages: prompt.messages });
     });
 
     it('reports tool_use for a normal tool_use stop', async () => {
