@@ -72,7 +72,7 @@
     },
     "devDependencies": {
         "@vertesia/api-fetch-client": "^1.6.0",
-        "rimraf": "^6.1.4",
+        "rimraf": "^6.1.5",
         "typescript": "catalog:",
         "vitest": "catalog:"
     },

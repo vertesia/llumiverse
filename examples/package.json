@@ -20,7 +20,7 @@
     },
     "license": "Apache-2.0",
     "devDependencies": {
-        "rimraf": "^6.1.4",
+        "rimraf": "^6.1.5",
         "typescript": "catalog:"
     },
     "dependencies": {
