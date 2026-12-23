@@ -199,6 +199,9 @@ describe('current reasoning model options', () => {
         [Providers.bedrock, 'us.anthropic.claude-sonnet-5-6'],
         [Providers.bedrock_mantle, 'anthropic.claude-sonnet-5-6'],
         [Providers.vertexai, 'claude-sonnet-5-6'],
+        [Providers.azure_foundry, 'deployment::claude-sonnet-5-6'],
+        [Providers.anthropic, 'claude-sonnet-5-6-20261221'],
+        [Providers.anthropic, 'claude-sonnet-5-7'],
         [Providers.anthropic, 'claude-opus-5-6'],
         [Providers.anthropic, 'claude-sonnet-6'],
     ])('does not advertise between-tools thinking through %s for %s', (provider, model) => {

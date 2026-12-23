@@ -42,6 +42,10 @@ describe('resolveClaudeThinking', () => {
         expect(resolveClaudeThinking('claude-sonnet-5', { thinking_mode: 'between_tools' }).thinking).toEqual({
             type: 'between_tools',
         });
+        // Sonnet 5.6 rejects it, but a supplied value is still sent for the provider to answer.
+        expect(resolveClaudeThinking('claude-sonnet-5-6', { thinking_mode: 'between_tools' }).thinking).toEqual({
+            type: 'between_tools',
+        });
     });
 
     it('selects adaptive thinking with medium effort for Sonnet 4.6', () => {
