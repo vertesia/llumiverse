@@ -373,7 +373,7 @@ function getCanonicalCapabilities(model: string, family: string): ModelCapabilit
                 tool_support_streaming: true,
             };
         }
-        // Source modalities as published by Meta. Every Muse but Glimmer also accepts audio: Wonder, Ember (1.0 and
+        // Source modalities as published by Meta. Every Muse chat model but Glimmer also accepts audio: Wonder, Ember (1.0 and
         // 1.1), Spark Open, and the Spark API models (1.1 to 1.3; Meta notes audio quality may be degraded on 1.3).
         // The first Glimmer (`muse-glimmer-30b`) takes text and images; Glimmer 1.5 adds video.
         // https://dev.meta.ai/docs/muse-glimmer and https://dev.meta.ai/docs/muse-spark
@@ -385,7 +385,8 @@ function getCanonicalCapabilities(model: string, family: string): ModelCapabilit
                     text: true,
                     image: true,
                     video: !/muse-glimmer-\d+b(?:[-_.:]|$)/.test(model),
-                    audio: !model.includes('glimmer'),
+                    // Muse Image takes text and images only. https://dev.meta.ai/docs/models
+                    audio: !/muse-(?:glimmer|image)/.test(model),
                 },
                 output: { text: true },
                 tool_support: true,

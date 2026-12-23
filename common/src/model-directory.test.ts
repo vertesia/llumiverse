@@ -585,6 +585,8 @@ describe('central model directory', () => {
         ['meta/muse-spark-2-open', true],
         ['meta/muse-glimmer-1.5', false],
         ['meta/muse-glimmer-30b', false],
+        ['meta/muse-image-1.0', false],
+        ['meta/muse-image-2.0', false],
         ['xiaomi/mimo-v2.6-pro', true],
         ['stepfun/step-5-preview', false],
     ])('describes %s audio input as %s', (model, audio) => {
