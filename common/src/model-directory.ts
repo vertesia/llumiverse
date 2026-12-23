@@ -373,16 +373,19 @@ function getCanonicalCapabilities(model: string, family: string): ModelCapabilit
                 tool_support_streaming: true,
             };
         }
-        // Source modalities as published on OpenRouter: Muse Wonder and MiMo also accept audio.
-        // The first Glimmer (`muse-glimmer-30b`) takes text and images; Glimmer 1.5 adds video.
+        // Source modalities as published by Meta. Muse Wonder, Ember (1.0 and 1.1) and Spark Open also accept audio;
+        // the Spark API models do not. The first Glimmer (`muse-glimmer-30b`) takes text and images; Glimmer 1.5 adds
+        // video.
         // https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B
+        // https://dev.meta.ai/models/muse-ember and https://dev.meta.ai/models/muse-ember-1-0
+        // https://huggingface.co/meta-models/Muse-Spark-Open-816B-A42B
         case 'muse':
             return {
                 input: {
                     text: true,
                     image: true,
                     video: !/muse-glimmer-\d+b(?:[-_.:]|$)/.test(model),
-                    audio: model.includes('wonder'),
+                    audio: /muse-(?:wonder|ember|spark-open)/.test(model),
                 },
                 output: { text: true },
                 tool_support: true,
@@ -406,10 +409,11 @@ function getCanonicalCapabilities(model: string, family: string): ModelCapabilit
                 tool_support_streaming: true,
             };
         case 'inkling':
-            // Thinking Machines Inkling. Tool calls are served through Chat Completions and Responses; no image input
-            // is published for the Mini, so input stays text until a provider documents more.
+            // Thinking Machines Inkling. Tool calls are served through Chat Completions and Responses. Every Inkling
+            // takes images; the first generation (Inkling, Inkling Small) also takes audio, Inkling 2 does not.
+            // https://thinkingmachines.ai/model-card/inkling/ and https://thinkingmachines.ai/model-card/inkling-2-small/
             return {
-                input: { text: true },
+                input: { text: true, image: true, audio: !/inkling-\d/.test(model) },
                 output: { text: true },
                 tool_support: true,
                 tool_support_streaming: true,

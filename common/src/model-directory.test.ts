@@ -576,7 +576,12 @@ describe('central model directory', () => {
 
     it.each([
         ['meta/muse-wonder', true],
+        ['meta/muse-ember', true],
+        ['meta/muse-ember-1.1', true],
+        ['meta/muse-spark-open', true],
+        ['Muse-Spark-Open-816B-A42B', true],
         ['meta/muse-spark-1.3', false],
+        ['meta/muse-glimmer-1.5', false],
         ['xiaomi/mimo-v2.6-pro', true],
         ['stepfun/step-5-preview', false],
     ])('describes %s audio input as %s', (model, audio) => {
@@ -614,7 +619,12 @@ describe('central model directory', () => {
         ['xiaomi/mimo-v2.5-pro', 'text'],
         ['xiaomi/mimo-v2.5', 'text,image,video,audio'],
         ['google/gemini-omni-1.2-flash', 'text,image,video'],
-        ['thinkingmachines/inkling-2-mini', 'text'],
+        ['thinkingmachines/inkling-2-mini', 'text,image'],
+        ['thinkingmachines/inkling-2-small', 'text,image'],
+        ['thinkingmachines/inkling-2-small:tee', 'text,image'],
+        ['unsloth/Inkling-2-Mini-GGUF:Q4_K_M', 'text,image'],
+        ['thinkingmachines/inkling', 'text,image,audio'],
+        ['thinkingmachines/inkling-small:batch', 'text,image,audio'],
         ['meta/muse-glimmer-30b', 'text,image'],
         ['meta/muse-glimmer-30b:batch', 'text,image'],
         ['meta/muse-glimmer-1.5', 'text,image,video'],
@@ -845,7 +855,7 @@ describe('Thinking Machines Inkling', () => {
         'lmstudio-community/Inkling-2-Mini-GGUF',
         'unsloth/Inkling-2-Mini-GGUF:Q4_K_M',
         'thinkingmachines/inkling-3',
-    ])('describes %s as a tool-capable 1M-token text model', (model) => {
+    ])('describes %s as a tool-capable 1M-token model with image input', (model) => {
         const profile = resolveModelProfile(model, Providers.openai_compatible);
         expect(profile).toMatchObject({
             family: 'inkling',
@@ -853,7 +863,7 @@ describe('Thinking Machines Inkling', () => {
             context_window: 1_048_576,
             capabilities: { tool_support: true, tool_support_streaming: true, input: { text: true } },
         });
-        expect(profile.capabilities.input.image).toBeFalsy();
+        expect(profile.capabilities.input.image).toBe(true);
         expect(profile.max_output_tokens).toBeUndefined();
     });
 
