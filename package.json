@@ -1,6 +1,6 @@
 {
     "name": "@llumiverse/parent",
-    "version": "1.7.0",
+    "version": "1.7.1",
     "private": true,
     "license": "Apache-2.0",
     "type": "module",
@@ -30,10 +30,10 @@
         "vitest": "catalog:"
     },
     "packageManager": "pnpm@12.23.0",
-    "gitHead": "4cdb33584b73e8195100724592d58af0124fef4a",
+    "gitHead": "49997b58aa8cc16e0efb9dcfbbee2408c07eb78d",
     "releaseIdentity": {
-        "source_sha": "4cdb33584b73e8195100724592d58af0124fef4a",
+        "source_sha": "49997b58aa8cc16e0efb9dcfbbee2408c07eb78d",
         "dependency_sha": "",
-        "lock_sha256": "5f1e40ae340616531422c3a555011d56814ac78f310cef3f4604c0c39fcc7577"
+        "lock_sha256": "3af8a14d08a30fb9e25cb8392780658dc5061d30cff3f603a4e4a45e042bef2e"
     }
 }
