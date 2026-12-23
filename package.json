@@ -25,7 +25,7 @@
     },
     "devDependencies": {
         "@biomejs/biome": "2.6.11",
-        "turbo": "^2.11.14",
+        "turbo": "^2.11.15",
         "typescript": "catalog:",
         "vitest": "catalog:"
     },

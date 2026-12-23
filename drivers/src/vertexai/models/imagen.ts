@@ -89,11 +89,7 @@ interface ImagenReferenceStyle extends ImagenBaseReference {
 }
 
 type ImagenMessage =
-    | ImagenReferenceRaw
-    | ImagenReferenceMask
-    | ImagenReferenceSubject
-    | ImagenReferenceControl
-    | ImagenReferenceStyle;
+    ImagenReferenceRaw | ImagenReferenceMask | ImagenReferenceSubject | ImagenReferenceControl | ImagenReferenceStyle;
 
 export interface ImagenPrompt {
     prompt: string;
