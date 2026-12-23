@@ -529,7 +529,7 @@ describe('formatClaudePrompt', () => {
         },
     );
 
-    it.each(['claude-fable-5-2', 'claude-mythos-5-2'])(
+    it.each(['claude-fable-5-2', 'claude-mythos-5-2', 'claude-opus-5-6'])(
         'requests fast mode on Vertex AI for %s with the speed field and no fast mode beta header',
         (model) => {
             const prompt = { system: [{ type: 'text' as const, text: 'system' }], messages: [] };

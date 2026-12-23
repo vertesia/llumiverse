@@ -419,8 +419,8 @@ describe('current reasoning model options', () => {
         expect(speedOption('claude-opus-4-7', Providers.anthropic)).toBeUndefined();
         expect(speedOption('claude-sonnet-5', Providers.anthropic)).toBeUndefined();
         expect(speedOption('claude-fable-5-1', Providers.anthropic)).toBeUndefined();
-        // Vertex AI does not serve fast mode for Opus.
-        for (const model of ['claude-opus-5', 'claude-opus-5-5', 'claude-opus-6']) {
+        // Vertex AI serves fast mode for Opus from 5.6 on only.
+        for (const model of ['claude-opus-5', 'claude-opus-5-5']) {
             expect(
                 speedOption(`locations/global/publishers/anthropic/models/${model}`, Providers.vertexai),
             ).toBeUndefined();
@@ -434,8 +434,15 @@ describe('current reasoning model options', () => {
         }
     });
 
-    it('offers generally available fast mode on Vertex AI for Fable and Mythos 5.2 and later', () => {
-        for (const model of ['claude-fable-5-2', 'claude-mythos-5-2', 'claude-fable-5-3', 'claude-mythos-6']) {
+    it('offers generally available fast mode on Vertex AI for Opus 5.6 and Fable and Mythos 5.2 and later', () => {
+        for (const model of [
+            'claude-fable-5-2',
+            'claude-mythos-5-2',
+            'claude-fable-5-3',
+            'claude-mythos-6',
+            'claude-opus-5-6',
+            'claude-opus-6',
+        ]) {
             const option = speedOption(`locations/global/publishers/anthropic/models/${model}`, Providers.vertexai);
             expect(option, model).toMatchObject({
                 type: OptionType.enum,
@@ -444,7 +451,7 @@ describe('current reasoning model options', () => {
             });
             expect(option?.description, model).not.toContain('research preview');
         }
-        for (const model of ['claude-fable-5-1', 'claude-mythos-5', 'claude-sonnet-5-5']) {
+        for (const model of ['claude-fable-5-1', 'claude-mythos-5', 'claude-sonnet-5-5', 'claude-sonnet-5-6']) {
             expect(
                 speedOption(`locations/global/publishers/anthropic/models/${model}`, Providers.vertexai),
             ).toBeUndefined();
