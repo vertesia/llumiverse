@@ -367,6 +367,8 @@ describe('Claude fast mode on Vertex AI', () => {
         ['claude-fable-5-1', false],
         ['claude-mythos-5', false],
         ['claude-opus-5-6', true],
+        ['claude-opus-5-6@20261221', true],
+        ['claude-opus-5-7', true],
         ['claude-opus-6', true],
         ['locations/global/publishers/anthropic/models/claude-opus-5-6', true],
         ['claude-opus-5-5', false],

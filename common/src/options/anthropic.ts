@@ -19,8 +19,9 @@ export type AnthropicClaudeOptions = z.infer<typeof AnthropicClaudeOptionsSchema
 
 /**
  * Claude options on the Messages API, for the platforms that serve it with this option surface. `provider` selects
- * what differs between them: only the Claude API takes the `speed` field. Microsoft Foundry serves fast mode as a
- * separate `-fast` model and rejects the field, and Amazon Bedrock has no fast mode.
+ * what differs between them: of these platforms only the Claude API takes the `speed` field (Vertex AI builds its own
+ * Claude options). Microsoft Foundry serves fast mode as a separate `-fast` model and rejects the field, and Amazon
+ * Bedrock has no fast mode.
  */
 export function getAnthropicOptions(
     model: string,
