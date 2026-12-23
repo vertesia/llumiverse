@@ -74,6 +74,11 @@ describe('streamed tool calls cut off by a stop', () => {
         ]);
     });
 
+    it('returns no calls, complete or not, after a schema_enforcement_failed stop', () => {
+        expect(finalizeStreamingToolUse(calls(), 'schema_enforcement_failed', context)).toBeUndefined();
+        expect(finalizeStreamingToolUse([...complete], 'schema_enforcement_failed', context)).toBeUndefined();
+    });
+
     it('still rejects malformed arguments when the response was not cut off', () => {
         expect(() => finalizeStreamingToolUse(calls(), 'tool_use', context)).toThrow(/malformed JSON arguments/);
     });

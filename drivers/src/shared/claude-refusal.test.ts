@@ -73,6 +73,15 @@ describe('Claude stops after tool calls', () => {
         expect(lastMessage(completion.conversation)).toEqual({ role: 'assistant', content: truncated.content });
     });
 
+    it('returns no tool calls when the output failed its schema, and keeps the turn on record', async () => {
+        const failed = message('schema_enforcement_failed', [preamble, searchCall, thinkCall]);
+        const completion = await executeClaudeCompletion(clientFor(failed), prompt, { model: 'claude-test' });
+
+        expect(completion.finish_reason).toBe('schema_enforcement_failed');
+        expect(completion.tool_use).toBeUndefined();
+        expect(lastMessage(completion.conversation)).toEqual({ role: 'assistant', content: failed.content });
+    });
+
     it('reports tool_use for a normal tool_use stop', async () => {
         const normal = message('tool_use', [preamble, searchCall]);
         const completion = await executeClaudeCompletion(clientFor(normal), prompt, { model: 'claude-test' });

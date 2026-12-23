@@ -398,12 +398,16 @@ export class ClaudeThreadRequest<P extends ClaudeThreadPayload> {
 }
 
 /**
- * Whether the provider stored this response for a continue. A refusal must not be continued; a paused turn, a tool
- * call cut off at the token limit, and a reply written by a fallback model are not stored.
+ * Whether the provider stored this response for a continue. A refusal and output that failed its schema must not be
+ * continued; a paused turn, a tool call cut off at the token limit, and a reply written by a fallback model are not
+ * stored.
  */
 function isStoredResponse(result: Pick<Message, 'stop_reason' | 'content' | 'usage'>): boolean {
-    const stopReason = result.stop_reason ?? '';
-    if (stopReason === 'refusal' || stopReason === 'pause_turn') return false;
+    // A string, so stop reasons newer than the installed SDK's types (`schema_enforcement_failed`) compare.
+    const stopReason: string = result.stop_reason ?? '';
+    if (stopReason === 'refusal' || stopReason === 'pause_turn' || stopReason === 'schema_enforcement_failed') {
+        return false;
+    }
     if (result.content.at(-1)?.type === 'tool_use' && CLAUDE_CUT_OFF_STOP_REASONS.has(stopReason)) return false;
     const iterations = (result.usage as { iterations?: Array<{ type?: string }> | null }).iterations;
     return !iterations?.some((iteration) => iteration?.type === 'fallback_message');

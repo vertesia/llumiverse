@@ -30,6 +30,7 @@ import type { MessageCreateParamsBase, RawMessageStreamEvent, Tool } from '@anth
 import type { ErrorResponse, ErrorType, InvalidRequestErrorObject } from '@anthropic-ai/sdk/resources/shared.js';
 import {
     AGENT_PROMPT_CACHE_KEY_PREFIX,
+    discardsToolCalls,
     getClaudeMaxTokensLimit,
     isTextAttachmentMimeType,
     JSON_SCHEMA_INSTRUCTION_PREFIX,
@@ -79,6 +80,7 @@ import {
     CLAUDE_CUT_OFF_STOP_REASONS,
     claudeFinishReason,
     logClaudeRefusal,
+    logClaudeSchemaEnforcementFailure,
     logClaudeTruncation,
 } from './claude-stop-reason.js';
 import {
@@ -1821,6 +1823,12 @@ export async function executeClaudeCompletion(
         response_id: result.id,
         details: result.stop_details,
     });
+    logClaudeSchemaEnforcementFailure(logger, result.stop_reason, {
+        provider,
+        model: options.model,
+        streaming: false,
+        response_id: result.id,
+    });
     logClaudeInputTransformations(logger, transformations, { provider, model: options.model });
 
     const includeThoughts = model_options?.include_thoughts ?? false;
@@ -1835,7 +1843,8 @@ export async function executeClaudeCompletion(
         lastBlock?.type === 'tool_use' && CLAUDE_CUT_OFF_STOP_REASONS.has(result.stop_reason ?? '')
             ? result.content.slice(0, -1)
             : result.content;
-    const tool_use = collectClaudeTools(toolBlocks);
+    // A response that failed its schema must not run any of its tool calls.
+    const tool_use = discardsToolCalls(result.stop_reason) ? undefined : collectClaudeTools(toolBlocks);
 
     const processedConversation = finalizeClaudeConversation(conversation, result, options, thread);
 
@@ -1917,6 +1926,12 @@ export async function streamClaudeCompletion(
                     streaming: true,
                     response_id: responseId,
                     details: streamEvent.delta.stop_details,
+                });
+                logClaudeSchemaEnforcementFailure(logger, streamEvent.delta.stop_reason, {
+                    provider,
+                    model: options.model,
+                    streaming: true,
+                    response_id: responseId,
                 });
                 logClaudeInputTransformations(logger, transformations, { provider, model: options.model });
                 return {
