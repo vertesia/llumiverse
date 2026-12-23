@@ -124,6 +124,25 @@ describe('option factory contracts', () => {
         ).toBe(false);
     });
 
+    it('offers OpenRouter only the sampling options Claude accepts', () => {
+        const names = (model: string) => getOptions(model, Providers.openrouter).options.map((option) => option.name);
+        for (const model of [
+            'anthropic/claude-opus-5.6',
+            'anthropic/claude-sonnet-5.6:batch',
+            'anthropic/claude-opus-4.7',
+        ]) {
+            for (const name of ['temperature', 'top_p', 'top_k', 'presence_penalty', 'frequency_penalty']) {
+                expect(names(model), model).not.toContain(name);
+            }
+            expect(names(model), model).toContain('effort');
+        }
+        const older = names('anthropic/claude-sonnet-4.5');
+        expect(older).toContain('temperature');
+        expect(older).not.toContain('presence_penalty');
+        expect(older).not.toContain('frequency_penalty');
+        expect(names('openai/gpt-4o')).toEqual(expect.arrayContaining(['temperature', 'presence_penalty']));
+    });
+
     it('allows fractional Imagen mask dilation', () => {
         const info = getOptions('imagen-3.0-capability-001', Providers.vertexai, {
             _option_id: 'vertexai-imagen',

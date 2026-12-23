@@ -3,6 +3,7 @@ import { type ModelProfile, resolveModelProfile } from '../model-directory.js';
 import type { OpenRouterTextOptionsSchema } from '../schemas/model-options.js';
 import { type ModelOptionInfoItem, type ModelOptions, type ModelOptionsInfo, OptionType, Providers } from '../types.js';
 import { getOpenAiCompatibleOptions } from './openai.js';
+import { hasSamplingParameterRestriction } from './version-parsing.js';
 
 export type OpenRouterTextOptions = z.infer<typeof OpenRouterTextOptionsSchema>;
 
@@ -65,8 +66,26 @@ export function getOpenRouterOptions(
     profile: ModelProfile = resolveModelProfile(model, Providers.openrouter),
 ): ModelOptionsInfo {
     const compatible = getOpenAiCompatibleOptions(model, options, profile);
+    const unsupported = unsupportedClaudeOptions(profile);
     return {
         _option_id: 'openrouter-text',
-        options: [...compatible.options.filter((option) => option.name !== 'extra_body'), ...providerRoutingOptions],
+        options: [
+            ...compatible.options.filter((option) => option.name !== 'extra_body' && !unsupported.has(option.name)),
+            ...providerRoutingOptions,
+        ],
     };
+}
+
+/**
+ * OpenAI-style options that OpenRouter does not list in `supported_parameters` for Claude: no Claude model takes the
+ * presence or frequency penalties, and the sampling-restricted generation (Opus 4.7 and later, every Claude 5) takes
+ * no temperature, top_p or top_k either. https://openrouter.ai/api/v1/models
+ */
+function unsupportedClaudeOptions(profile: ModelProfile): Set<string> {
+    if (profile.family !== 'claude') return new Set();
+    const unsupported = new Set(['presence_penalty', 'frequency_penalty']);
+    if (hasSamplingParameterRestriction(profile.canonical_id)) {
+        for (const name of ['temperature', 'top_p', 'top_k']) unsupported.add(name);
+    }
+    return unsupported;
 }
