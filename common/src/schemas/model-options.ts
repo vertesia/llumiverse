@@ -31,7 +31,7 @@ export const ReasoningEffortSchema = z
 const ClaudeThinkingModeSchema = z
     .enum(['adaptive', 'between_tools'])
     .describe(
-        'Thinking mode override. Sonnet 5.5 supports between_tools at low, medium, or high effort. ' +
+        'Thinking mode override. Only Sonnet 5.5 supports between_tools, at low, medium, or high effort. ' +
             'It omits display and budget fields; keep effort fixed during the conversation. ' +
             'When unset, existing model-specific thinking behavior is preserved.',
     );
