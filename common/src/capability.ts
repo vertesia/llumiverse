@@ -3,15 +3,17 @@ import { isGeminiOmniVideoModel, isOpenAIGptAstraModel, isOpenAIGptVersionGTE } 
 import type { ModelCapabilities, ModelModalities, Providers } from './types.js';
 
 const CHAT_COMPLETIONS_PROVIDERS: readonly string[] = ['openai_compatible', 'openrouter', 'groq', 'togetherai'];
+/** Providers whose request conversion throws on an audio part. */
+const AUDIO_REJECTING_PROVIDERS: readonly string[] = ['openrouter', 'togetherai', 'groq'];
 
 /**
  * Whether a provider's driver can send an input modality. The Chat Completions drivers send images and text files
- * but no video, and OpenRouter's request conversion rejects audio parts. Listings, whether from the catalog or from
- * the provider's own metadata, advertise only the inputs that pass this check.
+ * but no video, and the OpenRouter, Together and Groq request conversions reject audio parts. Listings, whether from the
+ * catalog or from the provider's own metadata, advertise only the inputs that pass this check.
  */
 export function canSendInputModality(provider: Providers | string, modality: string): boolean {
     if (modality === 'video') return !CHAT_COMPLETIONS_PROVIDERS.includes(provider);
-    if (modality === 'audio') return provider !== 'openrouter';
+    if (modality === 'audio') return !AUDIO_REJECTING_PROVIDERS.includes(provider);
     return true;
 }
 

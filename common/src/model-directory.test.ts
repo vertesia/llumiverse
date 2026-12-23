@@ -576,11 +576,29 @@ describe('central model directory', () => {
 
     it.each([
         ['meta/muse-wonder', true],
-        ['meta/muse-spark-1.3', false],
+        ['meta/muse-ember', true],
+        ['meta/muse-ember-1.1', true],
+        ['meta/muse-spark-open', true],
+        ['Muse-Spark-Open-816B-A42B', true],
+        ['meta/muse-spark-1.2', true],
+        ['meta/muse-spark-1.3', true],
+        ['meta/muse-spark-2-open', true],
+        ['meta/muse-glimmer-1.5', false],
+        ['meta/muse-glimmer-30b', false],
+        ['meta/muse-image-1.0', false],
+        ['meta/muse-image-2.0', false],
         ['xiaomi/mimo-v2.6-pro', true],
         ['stepfun/step-5-preview', false],
     ])('describes %s audio input as %s', (model, audio) => {
         expect(!!resolveModelProfile(model, Providers.openai_compatible).capabilities.input.audio).toBe(audio);
+    });
+
+    it('keeps the Vertex Muse table, which serves no audio, ahead of the canonical capabilities', () => {
+        const input = resolveModelProfile('meta/muse-ember-1.0', Providers.vertexai).capabilities.input;
+        expect(input.audio).toBeFalsy();
+        expect(resolveModelProfile('meta/muse-ember-1.0', Providers.openai_compatible).capabilities.input.audio).toBe(
+            true,
+        );
     });
 
     // Each row is the input list the model's maker publishes.
@@ -614,10 +632,26 @@ describe('central model directory', () => {
         ['xiaomi/mimo-v2.5-pro', 'text'],
         ['xiaomi/mimo-v2.5', 'text,image,video,audio'],
         ['google/gemini-omni-1.2-flash', 'text,image,video'],
-        ['thinkingmachines/inkling-2-mini', 'text'],
+        ['thinkingmachines/inkling-2-mini', 'text,image'],
+        ['thinkingmachines/inkling-2-small', 'text,image'],
+        ['thinkingmachines/inkling-2-small:tee', 'text,image'],
+        ['unsloth/Inkling-2-Mini-GGUF:Q4_K_M', 'text,image'],
+        ['thinkingmachines/inkling', 'text,image,audio'],
+        ['thinkingmachines/inkling-small:batch', 'text,image,audio'],
+        ['thinkingmachines/inkling-20260715', 'text,image,audio'],
+        ['Inkling-Small-GGUF:Q4_K_M', 'text,image,audio'],
+        ['thinkingmachines/inkling_2_mini', 'text,image'],
+        ['inkling.2.mini', 'text,image'],
+        ['thinkingmachines/inkling-v2-small', 'text,image'],
+        ['thinkingmachines/inkling-3', 'text,image'],
+        ['thinkingmachines/inkling-1', 'text,image,audio'],
+        ['thinkingmachines/inkling-v1-small', 'text,image,audio'],
+        ['mlx-community/Inkling-8bit', 'text,image,audio'],
+        ['inkling-30b', 'text,image,audio'],
         ['meta/muse-glimmer-30b', 'text,image'],
         ['meta/muse-glimmer-30b:batch', 'text,image'],
         ['meta/muse-glimmer-1.5', 'text,image,video'],
+        ['meta/muse-image-1.0', 'text,image'],
         ['Muse-Glimmer-1.5-30B', 'text,image,video'],
     ])('describes %s input as %s', (model, expected) => {
         const input = resolveModelProfile(model, Providers.openai_compatible).capabilities.input;
@@ -845,7 +879,7 @@ describe('Thinking Machines Inkling', () => {
         'lmstudio-community/Inkling-2-Mini-GGUF',
         'unsloth/Inkling-2-Mini-GGUF:Q4_K_M',
         'thinkingmachines/inkling-3',
-    ])('describes %s as a tool-capable 1M-token text model', (model) => {
+    ])('describes %s as a tool-capable 1M-token model with image input', (model) => {
         const profile = resolveModelProfile(model, Providers.openai_compatible);
         expect(profile).toMatchObject({
             family: 'inkling',
@@ -853,7 +887,7 @@ describe('Thinking Machines Inkling', () => {
             context_window: 1_048_576,
             capabilities: { tool_support: true, tool_support_streaming: true, input: { text: true } },
         });
-        expect(profile.capabilities.input.image).toBeFalsy();
+        expect(profile.capabilities.input.image).toBe(true);
         expect(profile.max_output_tokens).toBeUndefined();
     });
 

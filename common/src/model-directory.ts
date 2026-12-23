@@ -373,16 +373,20 @@ function getCanonicalCapabilities(model: string, family: string): ModelCapabilit
                 tool_support_streaming: true,
             };
         }
-        // Source modalities as published on OpenRouter: Muse Wonder and MiMo also accept audio.
+        // Source modalities as published by Meta. Every Muse chat model but Glimmer also accepts audio: Wonder, Ember
+        // (1.0 and 1.1), Spark Open, and the Spark API models (1.1 to 1.3; audio quality may be degraded on 1.3).
         // The first Glimmer (`muse-glimmer-30b`) takes text and images; Glimmer 1.5 adds video.
-        // https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B
+        // https://dev.meta.ai/docs/muse-glimmer and https://dev.meta.ai/docs/muse-spark
+        // https://dev.meta.ai/models/muse-ember and https://dev.meta.ai/models/muse-ember-1-0
+        // https://huggingface.co/meta-models/Muse-Spark-Open-816B-A42B
         case 'muse':
             return {
                 input: {
                     text: true,
                     image: true,
-                    video: !/muse-glimmer-\d+b(?:[-_.:]|$)/.test(model),
-                    audio: model.includes('wonder'),
+                    video: !/muse-glimmer-\d+b(?:[-_.:]|$)|muse-image/.test(model),
+                    // Muse Image takes text and images only (no video or audio). https://dev.meta.ai/docs/models
+                    audio: !/muse-(?:glimmer|image)/.test(model),
                 },
                 output: { text: true },
                 tool_support: true,
@@ -405,15 +409,21 @@ function getCanonicalCapabilities(model: string, family: string): ModelCapabilit
                 tool_support: true,
                 tool_support_streaming: true,
             };
-        case 'inkling':
-            // Thinking Machines Inkling. Tool calls are served through Chat Completions and Responses; no image input
-            // is published for the Mini, so input stays text until a provider documents more.
+        case 'inkling': {
+            // Thinking Machines Inkling. Tool calls are served through Chat Completions and Responses. Every Inkling
+            // takes images; the first generation (Inkling, Inkling Small) also takes audio, Inkling 2 does not, and
+            // later generations follow Inkling 2. The generation is a one- or two-digit number directly after
+            // `inkling` and a separator (`inkling-2-small`, `inkling_2`, `inkling-v2`). A longer number is a dated
+            // snapshot (`inkling-20260715`), and a number followed by `b` a size or quantization (`inkling-8bit`).
+            // https://thinkingmachines.ai/model-card/inkling/ and https://thinkingmachines.ai/model-card/inkling-2-small/
+            const generation = /inkling[-_.:]v?(\d{1,2})(?![\db])/.exec(model)?.[1];
             return {
-                input: { text: true },
+                input: { text: true, image: true, audio: generation === undefined || Number(generation) < 2 },
                 output: { text: true },
                 tool_support: true,
                 tool_support_streaming: true,
             };
+        }
         case 'nemotron': {
             // https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b (text, image, video),
             // nemotron-3-nano-omni-30b-a3b-reasoning (video, audio, image, text) and

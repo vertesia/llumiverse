@@ -108,6 +108,18 @@ describe('transport input capabilities', () => {
             audio: true,
         });
         expect(getModelCapabilities('google/gemma-4-31b-it', Providers.togetherai).input.video).toBe(false);
+        // Groq's and Together's request conversions reject audio parts, so their listings must not advertise audio.
+        expect(getModelCapabilities('meta-models/muse-spark-open', Providers.groq).input).toMatchObject({
+            image: true,
+            audio: false,
+        });
+        expect(getModelCapabilities('thinkingmachines/inkling', Providers.groq).input.audio).toBe(false);
+        expect(getModelCapabilities('meta-models/Muse-Spark-Open-816B-A42B', Providers.togetherai).input).toMatchObject(
+            {
+                image: true,
+                audio: false,
+            },
+        );
         expect(getModelCapabilities('google/gemini-3.5-flash', Providers.openrouter).input).toMatchObject({
             video: false,
             audio: false,
