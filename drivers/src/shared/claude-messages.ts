@@ -1921,12 +1921,12 @@ export async function streamClaudeCompletion(
                 } satisfies CompletionChunkObject;
             case 'message_delta':
                 // Thrown at the stop reason, before the stream ends, so an interrupted stream cannot keep the output.
-                throwOnClaudeSchemaEnforcementFailure(logger, streamEvent.delta.stop_reason, {
-                    provider,
-                    model: options.model,
-                    streaming: true,
-                    response_id: responseId,
-                });
+                throwOnClaudeSchemaEnforcementFailure(
+                    logger,
+                    streamEvent.delta.stop_reason,
+                    { provider, model: options.model, streaming: true, response_id: responseId },
+                    streamedClaudeUsage(startUsage, streamEvent.usage),
+                );
                 if (streamEvent.delta.stop_reason) stopReasonReceived = true;
                 logClaudeTruncation(logger, streamEvent.delta.stop_reason, { provider, model: options.model });
                 logClaudeRefusal(logger, streamEvent.delta.stop_reason, {
@@ -2087,8 +2087,10 @@ export class ClaudeSchemaEnforcementError extends AnthropicError {
     readonly responseId: string | undefined;
     /** Read by the completion stream: the partial completion it keeps for usage gets no result. */
     readonly discardOutput = true;
+    /** The response's final usage, from the event that carried the stop reason, for that partial completion. */
+    readonly token_usage: ExecutionTokenUsage | undefined;
 
-    constructor(responseId?: string) {
+    constructor(responseId?: string, tokenUsage?: ExecutionTokenUsage) {
         super(
             `The output did not match its schema (stop reason schema_enforcement_failed${
                 responseId ? `, response ${responseId}` : ''
@@ -2096,6 +2098,7 @@ export class ClaudeSchemaEnforcementError extends AnthropicError {
         );
         this.name = 'ClaudeSchemaEnforcementError';
         this.responseId = responseId;
+        this.token_usage = tokenUsage;
     }
 }
 
@@ -2107,13 +2110,14 @@ function throwOnClaudeSchemaEnforcementFailure(
     logger: Logger | undefined,
     stopReason: string | null | undefined,
     context: { provider: string; model: string; streaming: boolean; response_id?: string },
+    tokenUsage?: ExecutionTokenUsage,
 ): void {
     if (stopReason !== 'schema_enforcement_failed') return;
     logger?.warn(
         { ...context, finish_reason: stopReason },
         '[Claude] Output did not match its schema; the response is discarded and a retryable error raised',
     );
-    throw new ClaudeSchemaEnforcementError(context.response_id);
+    throw new ClaudeSchemaEnforcementError(context.response_id, tokenUsage);
 }
 
 /** Whether an error comes from any copy of the Anthropic SDK. */

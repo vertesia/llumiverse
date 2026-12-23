@@ -443,6 +443,28 @@ export class DefaultCompletionStream<PromptT = unknown> extends ManagedCompletio
         let toolUsage: ExecutionTokenUsage['tool_usage'];
         let providerCostUsd: number | undefined;
         let resultImageTokens: number | undefined;
+        /** Merge a chunk's usage, which includes the stream's earlier parts, into the running counts. */
+        const mergeUsage = (usage: ExecutionTokenUsage | undefined): void => {
+            // Usage that carries only hosted tool usage reports no token counts; do not invent zeros.
+            const toolUsageOnly = usage != null && Object.keys(usage).every((key) => key === 'tool_usage');
+            if (usage && !toolUsageOnly) {
+                //Tokens returned include prior parts of stream,
+                //so overwrite rather than accumulate
+                //Math.max used as some models report final token count at beginning of stream
+                promptTokens = Math.max(promptTokens, usage.prompt ?? 0);
+                resultTokens = Math.max(resultTokens ?? 0, usage.result ?? 0);
+                if (usage.prompt_cached != null) promptCachedTokens = usage.prompt_cached;
+                if (usage.prompt_cache_write != null) promptCacheWriteTokens = usage.prompt_cache_write;
+                if (usage.prompt_new != null) promptNewTokens = usage.prompt_new;
+                if (usage.prompt_cache_write_1h != null) promptCacheWrite1hTokens = usage.prompt_cache_write_1h;
+                if (usage.prompt_cache_write_12h != null) promptCacheWrite12hTokens = usage.prompt_cache_write_12h;
+                if (usage.result_image != null) resultImageTokens = usage.result_image;
+                // The provider reports the call's cost once, with the final usage.
+                if (usage.provider_cost_usd != null) providerCostUsd = usage.provider_cost_usd;
+            }
+            // Reported whole with the final usage, with or without the model's token counts.
+            if (usage?.tool_usage != null) toolUsage = usage.tool_usage;
+        };
         // Undefined until the provider reports token data. resultTokens === 0 is valid (e.g. empty output with stop).
         // Hosted tool usage is billed apart from the model's tokens, so it is kept even without token counts.
         const accumulatedUsage = (): ExecutionTokenUsage | undefined =>
@@ -497,33 +519,7 @@ export class DefaultCompletionStream<PromptT = unknown> extends ManagedCompletio
                         if (chunk.service_tier) {
                             serviceTier = chunk.service_tier;
                         }
-                        // A chunk that carries only hosted tool usage reports no token counts; do not invent zeros.
-                        const toolUsageOnly =
-                            chunk.token_usage != null &&
-                            Object.keys(chunk.token_usage).every((key) => key === 'tool_usage');
-                        if (chunk.token_usage && !toolUsageOnly) {
-                            //Tokens returned include prior parts of stream,
-                            //so overwrite rather than accumulate
-                            //Math.max used as some models report final token count at beginning of stream
-                            promptTokens = Math.max(promptTokens, chunk.token_usage.prompt ?? 0);
-                            resultTokens = Math.max(resultTokens ?? 0, chunk.token_usage.result ?? 0);
-                            if (chunk.token_usage.prompt_cached != null)
-                                promptCachedTokens = chunk.token_usage.prompt_cached;
-                            if (chunk.token_usage.prompt_cache_write != null)
-                                promptCacheWriteTokens = chunk.token_usage.prompt_cache_write;
-                            if (chunk.token_usage.prompt_new != null) promptNewTokens = chunk.token_usage.prompt_new;
-                            if (chunk.token_usage.prompt_cache_write_1h != null)
-                                promptCacheWrite1hTokens = chunk.token_usage.prompt_cache_write_1h;
-                            if (chunk.token_usage.prompt_cache_write_12h != null)
-                                promptCacheWrite12hTokens = chunk.token_usage.prompt_cache_write_12h;
-                            if (chunk.token_usage.result_image != null)
-                                resultImageTokens = chunk.token_usage.result_image;
-                            // The provider reports the call's cost once, with the final usage.
-                            if (chunk.token_usage.provider_cost_usd != null)
-                                providerCostUsd = chunk.token_usage.provider_cost_usd;
-                        }
-                        // Reported whole with the final usage, with or without the model's token counts.
-                        if (chunk.token_usage?.tool_usage != null) toolUsage = chunk.token_usage.tool_usage;
+                        mergeUsage(chunk.token_usage);
                         // Accumulate tool_use from chunks
                         // Note: During streaming, tool_input comes as string chunks that need concatenation
                         if (chunk.tool_use && chunk.tool_use.length > 0) {
@@ -633,10 +629,13 @@ export class DefaultCompletionStream<PromptT = unknown> extends ManagedCompletio
             // Some transports report final usage immediately before a terminal error. Preserve
             // that partial completion so server-side failed-call telemetry records the tokens
             // that were actually billed even though no canonical conversation can be finalized.
+            const discarding = outputDiscardingError(error);
+            // Its usage, when it carries one, is the final count the stream did not get to report.
+            mergeUsage(discarding?.token_usage);
             if (resultTokens !== undefined) {
                 this.completion = stripAudioFromCompletion({
                     // An error that marks the output as discarded keeps only the usage.
-                    result: discardsOutput(error) ? [] : accumulatedResults,
+                    result: discarding ? [] : accumulatedResults,
                     prompt: this.driver.formatDebugPrompt(this.prompt),
                     execution_time: Date.now() - start,
                     token_usage: accumulatedUsage(),
@@ -799,15 +798,24 @@ export class FallbackCompletionStream<PromptT = unknown> extends ManagedCompleti
 }
 
 /**
- * Whether a stream error says its output must not be used, such as a response the provider reported as failing its
- * schema, on it or on the errors it wraps. The partial completion kept for usage telemetry then carries no result.
+ * An error that says the stream's output must not be used. It can carry the usage of the event it was raised at,
+ * merged like a chunk's.
  */
-function discardsOutput(error: unknown): boolean {
+interface OutputDiscardingError {
+    discardOutput: true;
+    token_usage?: ExecutionTokenUsage;
+}
+
+/**
+ * The error, or an error it wraps, that says the stream's output must not be used, such as a response the provider
+ * reported as failing its schema. The partial completion kept for usage telemetry then carries no result.
+ */
+function outputDiscardingError(error: unknown): OutputDiscardingError | undefined {
     // The driver may already have wrapped it in a LlumiverseError, which keeps it as its original error.
     for (let current = error, depth = 0; current && typeof current === 'object' && depth < 5; depth++) {
         const candidate = current as { discardOutput?: unknown; originalError?: unknown; cause?: unknown };
-        if (candidate.discardOutput === true) return true;
+        if (candidate.discardOutput === true) return candidate as OutputDiscardingError;
         current = candidate.originalError ?? candidate.cause;
     }
-    return false;
+    return undefined;
 }

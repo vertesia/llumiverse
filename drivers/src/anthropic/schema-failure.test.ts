@@ -25,7 +25,10 @@ const failed = {
 } as unknown as Message;
 
 const events = [
-    { type: 'message_start', message: { ...failed, content: [], stop_reason: null } },
+    {
+        type: 'message_start',
+        message: { ...failed, content: [], stop_reason: null, usage: { input_tokens: 2, output_tokens: 1 } },
+    },
     { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } },
     { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '{"total":"12' } },
     { type: 'content_block_stop', index: 0 },
@@ -43,7 +46,7 @@ const events = [
     {
         type: 'message_delta',
         delta: { stop_reason: 'schema_enforcement_failed', stop_sequence: null, stop_details: null },
-        usage: { output_tokens: 3 },
+        usage: { output_tokens: 40 },
     },
     { type: 'message_stop' },
 ] as unknown as RawMessageStreamEvent[];
@@ -123,7 +126,8 @@ describe('a Claude schema failure through the driver', () => {
         expect(completion?.result).toEqual([]);
         expect(completion?.tool_use).toBeUndefined();
         expect(completion?.conversation).toBeUndefined();
-        expect(completion?.token_usage?.prompt).toBe(2);
+        // The final output count from message_delta, not the placeholder from message_start.
+        expect(completion?.token_usage).toMatchObject({ prompt: 2, result: 40 });
     });
 
     it('stays retryable through the Bedrock error formatting', () => {
