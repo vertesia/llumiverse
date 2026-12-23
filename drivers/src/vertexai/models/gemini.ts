@@ -2147,8 +2147,7 @@ function storeSystemInConversation(conversation: unknown, system: Content | unde
  * passed by URI; anything else is inlined as base64.
  */
 export type GeminiMediaPart =
-    | { fileData: { fileUri: string; mimeType?: string } }
-    | { inlineData: { data: string; mimeType?: string } };
+    { fileData: { fileUri: string; mimeType?: string } } | { inlineData: { data: string; mimeType?: string } };
 
 /**
  * Largest source read for inline media, matching Gemini's 100 MB inline file limit; anything bigger

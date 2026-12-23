@@ -28,9 +28,7 @@ export type BedrockMantleProtocol = 'responses' | 'chat_completions' | 'messages
  * @discriminator _option_id
  */
 export type BedrockMantleOptions =
-    | BedrockMantleResponsesOptions
-    | BedrockMantleChatCompletionsOptions
-    | BedrockMantleClaudeOptions;
+    BedrockMantleResponsesOptions | BedrockMantleChatCompletionsOptions | BedrockMantleClaudeOptions;
 
 const CHAT_COMPLETIONS_PUBLISHERS = new Set([
     'deepseek',

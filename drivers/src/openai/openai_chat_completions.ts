@@ -73,9 +73,7 @@ function asOpenAIChatServiceTier(serviceTier?: string): OpenAIChatServiceTier {
 export type OpenAIChatCompletionsTextPart = OpenAI.Chat.ChatCompletionContentPartText;
 export type OpenAIChatCompletionsImageUrlPart = OpenAI.Chat.ChatCompletionContentPartImage;
 export type OpenAIChatCompletionsContentPart =
-    | OpenAIChatCompletionsTextPart
-    | OpenAIChatCompletionsImageUrlPart
-    | OpenAI.Chat.ChatCompletionContentPartInputAudio;
+    OpenAIChatCompletionsTextPart | OpenAIChatCompletionsImageUrlPart | OpenAI.Chat.ChatCompletionContentPartInputAudio;
 export type OpenAIChatCompletionsToolCall = OpenAI.Chat.ChatCompletionMessageFunctionToolCall;
 export type OpenAIChatCompletionsToolDefinition = OpenAI.Chat.ChatCompletionTool;
 
