@@ -1633,11 +1633,14 @@ function finalizeClaudeConversation(
     options: ExecutionOptions,
     thread: ClaudeThreadRequest<ClaudeMessageCreateParams>,
 ): ClaudePrompt {
-    // A response that failed its schema stays out of the history, as Anthropic's recovery steps say, so the request
-    // can be sent again as it was. https://platform.claude.com/docs/en/build-with-claude/structured-outputs/output-that-never-matches
-    const reply: ClaudePrompt = discardsToolCalls(result.stop_reason)
-        ? { messages: [], system: undefined }
-        : createPromptFromResponse(result);
+    // A response that failed its schema stays out of the history, as Anthropic's recovery steps say: return the
+    // conversation the request started from, untouched, so the same call can be sent again. Its thread is cleared.
+    // https://platform.claude.com/docs/en/build-with-claude/structured-outputs/output-that-never-matches
+    if (discardsToolCalls(result.stop_reason)) {
+        const initial = (options.conversation as ClaudePrompt | undefined) ?? { messages: [] };
+        return thread.record(initial, result, []);
+    }
+    const reply = createPromptFromResponse(result);
     // The reply as the next request sends it, recorded before the history rewrites below.
     const sentReply = sanitizeMessages(reply.messages);
     let completedConversation = updateClaudeConversation(conversation, reply);

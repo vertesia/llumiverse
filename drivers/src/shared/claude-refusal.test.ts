@@ -79,11 +79,11 @@ describe('Claude stops after tool calls', () => {
 
         expect(completion.finish_reason).toBe('schema_enforcement_failed');
         expect(completion.tool_use).toBeUndefined();
-        // The request can be sent again as it was: the history ends with the user's turn.
-        expect((completion.conversation as ClaudePrompt).messages).toEqual(prompt.messages);
+        // The conversation the request started from (none here), so the same call can be sent again.
+        expect((completion.conversation as ClaudePrompt).messages).toEqual([]);
     });
 
-    it('streams a schema failure with no tool calls and leaves the reply out of the history', async () => {
+    it('streams a schema failure and leaves the reply out of the history', async () => {
         const failed = message('schema_enforcement_failed', [preamble, searchCall]);
         const events = [
             { type: 'message_start', message: { ...failed, content: [], stop_reason: null, stop_details: null } },
@@ -115,7 +115,7 @@ describe('Claude stops after tool calls', () => {
         expect(chunks.map((chunk) => (chunk as { finish_reason?: string }).finish_reason)).toContain(
             'schema_enforcement_failed',
         );
-        expect((await stream.finalizeConversation?.()) as ClaudePrompt).toMatchObject({ messages: prompt.messages });
+        expect((await stream.finalizeConversation?.()) as ClaudePrompt).toMatchObject({ messages: [] });
     });
 
     it('reports tool_use for a normal tool_use stop', async () => {

@@ -322,13 +322,15 @@ export abstract class AbstractDriver<OptionsT extends DriverOptions = DriverOpti
 
     validateResult(result: Completion, options: ExecutionOptions) {
         // The provider reported that the output did not match its schema (Claude `schema_enforcement_failed`). The
-        // content can be cut short, and local parsing or coercion must not turn it into a valid result.
-        if (!result.error && discardsToolCalls(result.finish_reason)) {
+        // content can be cut short and must be discarded: it moves to the error, so neither local coercion nor a
+        // caller that skips validation errors can take it as the answer.
+        if (discardsToolCalls(result.finish_reason)) {
             result.error = {
                 code: 'validation_error',
                 message: `The provider reported that the output did not match its schema (${result.finish_reason})`,
                 data: result.result,
             };
+            result.result = [];
             return;
         }
         if (!result.tool_use && !result.error && options.result_schema) {

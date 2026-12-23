@@ -50,7 +50,9 @@ describe('result validation after a provider schema failure', () => {
 
         expect(completion.error).toMatchObject({ code: 'validation_error' });
         expect(completion.error?.message).toContain('schema_enforcement_failed');
-        expect(completion.result).toEqual([{ type: 'text', value: '{"total":"123"}' }]);
+        // The failed text is kept on the error only, not offered as the result.
+        expect(completion.error?.data).toEqual([{ type: 'text', value: '{"total":"123"}' }]);
+        expect(completion.result).toEqual([]);
     });
 
     it('reports the failure even without a result schema', () => {
