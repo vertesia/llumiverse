@@ -197,7 +197,7 @@ overrides:
   fast-xml-parser@>=5.0.0 <5.12.1: 5.12.1
   source-map-js@<1.2.2: 1.2.2
   google-auth-library: ^11.4.1
-  '@types/node': ^24.19.4
+  '@types/node': ^24.19.5
   vite: ^8.4.0
   brace-expansion@>=3.0.0 <5.0.12: 5.0.12
   fast-uri@>=3.0.0 <3.1.9: 3.1.9
@@ -222,14 +222,14 @@ importers:
         specifier: 2.6.10
         version: 2.6.10
       turbo:
-        specifier: ^2.11.14
-        version: 2.11.14
+        specifier: ^2.11.15
+        version: 2.11.17
       typescript:
         specifier: 'catalog:'
         version: 7.1.2
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.4)(vite@8.4.2(@types/node@24.19.4))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(vite@8.4.2(@types/node@24.19.5))
 
   common:
     dependencies:
@@ -238,17 +238,17 @@ importers:
         version: 4.6.7
     devDependencies:
       '@types/node':
-        specifier: ^24.19.4
-        version: 24.19.4
+        specifier: ^24.19.5
+        version: 24.19.5
       rimraf:
-        specifier: ^6.1.4
-        version: 6.1.4
+        specifier: ^6.1.5
+        version: 6.1.5
       typescript:
         specifier: 'catalog:'
         version: 7.1.2
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.4)(vite@8.4.2(@types/node@24.19.4))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(vite@8.4.2(@types/node@24.19.5))
 
   core:
     dependencies:
@@ -256,8 +256,8 @@ importers:
         specifier: workspace:*
         version: link:../common
       '@types/node':
-        specifier: ^24.19.4
-        version: 24.19.4
+        specifier: ^24.19.5
+        version: 24.19.5
       ajv:
         specifier: ^8.20.0
         version: 8.20.0
@@ -278,14 +278,14 @@ importers:
         specifier: ^1.6.0
         version: 1.6.0
       rimraf:
-        specifier: ^6.1.4
-        version: 6.1.4
+        specifier: ^6.1.5
+        version: 6.1.5
       typescript:
         specifier: 'catalog:'
         version: 7.1.2
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.4)(vite@8.4.2(@types/node@24.19.4))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(vite@8.4.2(@types/node@24.19.5))
 
   drivers:
     dependencies:
@@ -350,8 +350,8 @@ importers:
         specifier: ^4.1.0
         version: 4.1.0(@aws-sdk/client-s3@3.1189.0)(@azure/identity@4.14.1)(@azure/storage-blob@12.27.0)(@opentelemetry/api@1.9.1)
       '@openrouter/sdk':
-        specifier: ^1.5.203
-        version: 1.5.221
+        specifier: ^1.5.244
+        version: 1.5.264
       '@vertesia/api-fetch-client':
         specifier: ^1.6.0
         version: 1.6.0
@@ -377,24 +377,24 @@ importers:
         specifier: ^1.4.0
         version: 1.4.0
       together-ai:
-        specifier: ^1.3.0
-        version: 1.3.0
+        specifier: ^1.4.0
+        version: 1.4.0
     devDependencies:
       '@types/node':
-        specifier: ^24.19.4
-        version: 24.19.4
+        specifier: ^24.19.5
+        version: 24.19.5
       dotenv:
         specifier: ^18.0.10
         version: 18.0.10
       rimraf:
-        specifier: ^6.1.4
-        version: 6.1.4
+        specifier: ^6.1.5
+        version: 6.1.5
       typescript:
         specifier: 'catalog:'
         version: 7.1.2
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.4)(vite@8.4.2(@types/node@24.19.4))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(vite@8.4.2(@types/node@24.19.5))
 
   examples:
     dependencies:
@@ -409,8 +409,8 @@ importers:
         version: 18.0.10
     devDependencies:
       rimraf:
-        specifier: ^6.1.4
-        version: 6.1.4
+        specifier: ^6.1.5
+        version: 6.1.5
       typescript:
         specifier: 'catalog:'
         version: 7.1.2
@@ -768,8 +768,8 @@ packages:
   '@huggingface/tasks@0.22.39':
     resolution: {integrity: sha512-QVU3z2uCyfU/VEZKj4fZ0gvlCDkeQXvhkrhRH7e6m8sJZvjOe4jyUe1tu1zK1W8bGdWIi+ZHasDC0Qfta/ykdg==}
 
-  '@isaacs/nonrecursive-glob-match@1.1.0':
-    resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
+  '@isaacs/nonrecursive-glob-match@1.1.9':
+    resolution: {integrity: sha512-uXuV6TxU6czn7KUFnzIMwFCv4WJjOQWFViuBHIagewb5IVG4wvziEE6PIecZ68onEFrvfIRFoI1CqsQrKnC3tA==}
 
   '@jridgewell/resolve-uri@3.1.2':
     resolution: {integrity: sha512-bRISgCIjP20/tbWSPWMEi54QVPRZExkuD9lJL+UIxUKtwVJA8wW1Trb1jMs1RFXo1CBTNZ/5hpC9QvmKWdopKw==}
@@ -838,8 +838,8 @@ packages:
   '@nodable/entities@3.1.0':
     resolution: {integrity: sha512-LsS/DjHr+uDM647Gru/cA8+J3a3HfhttwCKLyuoyN7yXTFCxKBtSgMQBvrW9yNPa2/zDRUNuGPaH5QUFoa4arQ==}
 
-  '@openrouter/sdk@1.5.221':
-    resolution: {integrity: sha512-D6iDSveI2R0GpWhUexWOWcsV2pihtbGJ7nBVsMgJmcZoRt005oDztWi95kCMQ9Xjh1RI0WJuh8Ehg51xIev1hw==}
+  '@openrouter/sdk@1.5.264':
+    resolution: {integrity: sha512-92c7SuVYEiGRtkPmvI1jChgjNXkvuCkrWzgKeewgSEjyflU68qLhSdEeEHPROmNuHXK2pYeACtJ2Kmn2PLdU8A==}
 
   '@opentelemetry/api@1.9.1':
     resolution: {integrity: sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q==}
@@ -1066,33 +1066,33 @@ packages:
   '@stablelib/base64@1.0.1':
     resolution: {integrity: sha512-1bnPQqSxSuc3Ii6MhBysoWCg58j97aUjuCSZrGSmDxNqtytIi0k8utUenAwTZN4V5mXXYGsVUI9zeBqy+jBOSQ==}
 
-  '@turbo/darwin-64@2.11.14':
-    resolution: {integrity: sha512-ti7YYdhZf2RemBVwDAl1fp3GfpnmSX/mT6tfMzAroFhg6r/b4fB+bTUGLCH8sHDe4Bg2uy91mM4ASsrc84NDRg==}
+  '@turbo/darwin-64@2.11.17':
+    resolution: {integrity: sha512-MpAFeWLH3DSXtT/N47Ix8LceqMuFXiPc9PBkRSu7vcx+0rUcQwzWP0SOfhxeceKxcoyT15H4LTxKb8JCwtrE8Q==}
     cpu: [x64]
     os: [darwin]
 
-  '@turbo/darwin-arm64@2.11.14':
-    resolution: {integrity: sha512-4kT3JrXkyn9DHvBmwkFJBxN1uz83cXoHl/JSlwyi2QADpVhb63Wj8ItRFNssOQcIl5siU44EL0eiXz7JIBQrng==}
+  '@turbo/darwin-arm64@2.11.17':
+    resolution: {integrity: sha512-vlLEfRblrxKhhe+V2GjogzaLK0r1KmHljcnll+ZPtfJ8Ywt9RANhey1i7P6wFgxU30My0MBW2Ud+aYiyXe0Gig==}
     cpu: [arm64]
     os: [darwin]
 
-  '@turbo/linux-64@2.11.14':
-    resolution: {integrity: sha512-AqmDeAQy8w4ABe4PQ9letFbE6OW/2VZu+O6yG9mxTPoXtc4kMR3sG6k4oJnzrt01bc7S5csVgxL80zqbp8NMOA==}
+  '@turbo/linux-64@2.11.17':
+    resolution: {integrity: sha512-5mMPoTqd0t/ysG/C8MwVzGtYvEd6D5X7TfUfLho7sgHwVkpo4qZCuK2xvkpA03dr54yVSDS0PDqdiR8eDylEaA==}
     cpu: [x64]
     os: [android, linux]
 
-  '@turbo/linux-arm64@2.11.14':
-    resolution: {integrity: sha512-iOWbqKASlqtE0hvOAgvdxZkAeC/oeZIzkGNpwjXFHZh+VpGo83PkB5e+LHY04f0/0xxOfCTD75fQ4QCKjGk6Mw==}
+  '@turbo/linux-arm64@2.11.17':
+    resolution: {integrity: sha512-Zn6KWvQHJXdhionK/dshA7AQSdu6x/vwpG2COXWJo6za3b93bHVYJnHilKbGtTuom+X1qMtmyySC2iLnKtW/Lw==}
     cpu: [arm64]
     os: [android, linux]
 
-  '@turbo/windows-64@2.11.14':
-    resolution: {integrity: sha512-Yg1b0RZLzcahJiaJKkYdPkFzZjrNBoffe+3moSXsXlHQQD5SW7hrn6xLhwtRdUCjK3wmQbaM9Dt/vKoNun2O5Q==}
+  '@turbo/windows-64@2.11.17':
+    resolution: {integrity: sha512-KMDGd+pWezbzjY8u7ThpDTUdAjMq0joj+SlfjgFCiMTf0vuQgvFE1YEd4vQydeHWYao7MZrvYIf2fJMrkA9IUw==}
     cpu: [x64]
     os: [win32]
 
-  '@turbo/windows-arm64@2.11.14':
-    resolution: {integrity: sha512-jPN+YTn5XkP7OY8Wh2qhdbF4XuBCFjIJDAwse2Vp3hHVCxGnosnKYr4bf7Mm1qECxWdeipFObb9WMhA3fvhEAA==}
+  '@turbo/windows-arm64@2.11.17':
+    resolution: {integrity: sha512-5/uqWt1QcGV9uMcIhAwVmr3iN4KiQNV6a16+MgXjl77Qqcg+guwerDfwvWoJ6vqEIz3oY6srD+NLbUWSNcGScQ==}
     cpu: [arm64]
     os: [win32]
 
@@ -1105,8 +1105,8 @@ packages:
   '@types/estree@1.0.9':
     resolution: {integrity: sha512-GhdPgy1el4/ImP05X05Uw4cw2/M93BCUmnEvWZNStlCzEKME4Fkk+YpoA5OiHNQmoS7Cafb8Xa3Pya8m1Qrzeg==}
 
-  '@types/node@24.19.4':
-    resolution: {integrity: sha512-s04odlR3ksJrLu7QLi+pddkWLD0RmSbcP9KuWn2/ozQKAp/YgwBC/6x9kJj8yAzZnGPfxePm7zm7nysVPCRagw==}
+  '@types/node@24.19.5':
+    resolution: {integrity: sha512-ec/rFZqAUZi/EC7ULlCz+5PA1LhVyJRuKosNWxIwxqmTBl2s3HrNfHePxJboPKzzjPl4POoSp1b0bSyrjz2sRQ==}
 
   '@types/retry@0.12.0':
     resolution: {integrity: sha512-wWKOClTTiizcZhXnPY4wikVAwmdYHp8q6DmC+EJUzAMsycb7HB32Kh9RN4+0gExjmPmZSAQjgURXIGATPegAvA==}
@@ -1593,9 +1593,9 @@ packages:
     resolution: {integrity: sha512-sTSfBjoXBp89JvIKIefqw7U2CCebsc74kiY6awiGogKtoSGbgjYE/G/+l9sF3MWFPNc9IcoOC4ODfKHfxFmp0g==}
     engines: {node: '>= 0.4'}
 
-  glob@14.0.6:
-    resolution: {integrity: sha512-OwXjVP2svY5EyLY75Vek96C8qK43gqrt4xsZ+qSILdnaEiJPXkd62mcfUSNx/TQErQRdu5uM5kF67sfONragKw==}
-    engines: {node: 18 || 20 || >=22}
+  glob@15.0.9:
+    resolution: {integrity: sha512-EhPyXcDQZ2vj4bNPJp4+W69z70+i0WgA5CwgQhvGfJ7liP7r2hFHBC3n9W6eS/dxWqOgvWLHDw26W/PO7LVsAA==}
+    engines: {node: 20 || >=22}
 
   google-auth-library@11.4.1:
     resolution: {integrity: sha512-PendZ+c9zzT1LeDURlleb9yzRsuPQbettzSNd5xZlsNPPOG774NVQhWBwa3gMBmUk0w9L9SHGVYqgj2Ed/lB+g==}
@@ -1858,13 +1858,9 @@ packages:
     resolution: {integrity: sha512-Lbgzdk0h4juoQ9fCKXW4by0UJqj+nOOrI9MJ1sSj4nI8aI2eo1qmvQEie4VD1glsS250n15LsWsYtCugiStS5A==}
     engines: {node: '>=18'}
 
-  minimatch@11.0.10:
-    resolution: {integrity: sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==}
+  minimatch@11.0.19:
+    resolution: {integrity: sha512-k74Kq8GIMPEh/ygepGxIYNv/AMT1lf98ckFRB9HnSAkGdEjyXih2Y+kb/jGLU8myZtadZa2ldDunKROH4rEn6Q==}
     engines: {node: 20 || >=22}
-
-  minipass@7.1.3:
-    resolution: {integrity: sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A==}
-    engines: {node: '>=16 || 14 >=14.17'}
 
   ms@2.1.3:
     resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
@@ -1969,9 +1965,9 @@ packages:
     resolution: {integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==}
     engines: {node: '>=8'}
 
-  path-scurry@3.0.0:
-    resolution: {integrity: sha512-1pTbQqH1wIwMi/eleQ5leFTTCkzFsPcgXNjwOA8YGGW/W4/kHT3dssE7Z6NH+zuqNLOzOB0uaD61yl7cAcVhgg==}
-    engines: {node: 18 || 20 || >=22}
+  path-scurry@4.1.4:
+    resolution: {integrity: sha512-BbWFe6YCp4XxBVXBsoZwkQWr+hvVJnfVQNIQ8uE1OqLklAdM2WMRtY4qrMQZHyLT7bQPrkoA4HZB7grXy9vCRw==}
+    engines: {node: 20 || >=22}
 
   path-to-regexp@8.4.2:
     resolution: {integrity: sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA==}
@@ -2060,8 +2056,8 @@ packages:
     resolution: {integrity: sha512-XQBQ3I8W1Cge0Seh+6gjj03LbmRFWuoszgK9ooCpwYIrhhoO80pfq4cUkU5DkknwfOfFteRwlZ56PYOGYyFWdg==}
     engines: {node: '>= 4'}
 
-  rimraf@6.1.4:
-    resolution: {integrity: sha512-Fk3reQDVPZUMbEm7Zwxz03BWQMW3V5buSk9aU8OckTrO8A1nQtbqvYsAantGNermwsIsXcuOBqcoJ3HuMELctw==}
+  rimraf@6.1.5:
+    resolution: {integrity: sha512-gcNfGUwu0LdM82sEP6J43BqBEtmPXbUEFRqLx44N5QuWI/juZWh78V6op/0LAO0oEZF11+4niWgJqpzKdmpQVw==}
     engines: {node: 20 || >=22}
     hasBin: true
 
@@ -2180,9 +2176,8 @@ packages:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
     engines: {node: '>=12.0.0'}
 
-  together-ai@1.3.0:
-    resolution: {integrity: sha512-iW9dO3vQSZdBMsGe3xn55IfVC0JWlN7yktCzpXBtHGTk2S58lCjjS1AE/S/g0QRoCoa9bh95WCdnQDxkw2iyUA==}
-    hasBin: true
+  together-ai@1.4.0:
+    resolution: {integrity: sha512-1xOKG7/Z8U6fvlXrxElCSpVzwH7t8nPA53BcjQQ8BvQypQtwHxIN5X/qfNgfmHeBUOQDdTLdR7P7WPGSEpGv1A==}
 
   toidentifier@1.0.1:
     resolution: {integrity: sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==}
@@ -2194,8 +2189,8 @@ packages:
   tslib@2.8.1:
     resolution: {integrity: sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w==}
 
-  turbo@2.11.14:
-    resolution: {integrity: sha512-Gbr1JioMrSQDTDOsDiyTslb5SHtmsoG51U9N10umeX/in6wvQL0Ph978WyMR1e4nc6L9j/xPFLdq/wMJRuEHbw==}
+  turbo@2.11.17:
+    resolution: {integrity: sha512-ISA2d/v3zKaj1OCzV+KX6kAzjU44x0+1p6YrP+NYWzxm7L4CoXwxFAJhzpWEsMmTwOs8bFiV8ms8olpu8QTY0w==}
     hasBin: true
 
   type-is@2.1.0:
@@ -2230,7 +2225,7 @@ packages:
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
-      '@types/node': ^24.19.4
+      '@types/node': ^24.19.5
       '@vitejs/devtools': ^0.7.1 || ^0.8.0 || ^0.9.0
       esbuild: ^0.27.0 || ^0.28.0
       jiti: '>=1.21.0'
@@ -2275,7 +2270,7 @@ packages:
     peerDependencies:
       '@edge-runtime/vm': '*'
       '@opentelemetry/api': ^1.9.0
-      '@types/node': ^24.19.4
+      '@types/node': ^24.19.5
       '@vitest/browser-playwright': 5.1.2
       '@vitest/browser-preview': 5.1.2
       '@vitest/browser-webdriverio': ^5.0.0-beta.5 || >=5.0.0
@@ -2991,7 +2986,7 @@ snapshots:
 
   '@huggingface/tasks@0.22.39': {}
 
-  '@isaacs/nonrecursive-glob-match@1.1.0': {}
+  '@isaacs/nonrecursive-glob-match@1.1.9': {}
 
   '@jridgewell/resolve-uri@3.1.2': {}
 
@@ -3046,7 +3041,7 @@ snapshots:
 
   '@nodable/entities@3.1.0': {}
 
-  '@openrouter/sdk@1.5.221':
+  '@openrouter/sdk@1.5.264':
     dependencies:
       zod: 4.6.7
 
@@ -3233,22 +3228,22 @@ snapshots:
 
   '@stablelib/base64@1.0.1': {}
 
-  '@turbo/darwin-64@2.11.14':
+  '@turbo/darwin-64@2.11.17':
     optional: true
 
-  '@turbo/darwin-arm64@2.11.14':
+  '@turbo/darwin-arm64@2.11.17':
     optional: true
 
-  '@turbo/linux-64@2.11.14':
+  '@turbo/linux-64@2.11.17':
     optional: true
 
-  '@turbo/linux-arm64@2.11.14':
+  '@turbo/linux-arm64@2.11.17':
     optional: true
 
-  '@turbo/windows-64@2.11.14':
+  '@turbo/windows-64@2.11.17':
     optional: true
 
-  '@turbo/windows-arm64@2.11.14':
+  '@turbo/windows-arm64@2.11.17':
     optional: true
 
   '@types/chai@5.2.2':
@@ -3259,7 +3254,7 @@ snapshots:
 
   '@types/estree@1.0.9': {}
 
-  '@types/node@24.19.4':
+  '@types/node@24.19.5':
     dependencies:
       undici-types: 7.24.6
 
@@ -3348,14 +3343,14 @@ snapshots:
     dependencies:
       eventsource-parser: 4.1.3
 
-  '@vitest/mocker@5.1.2(vite@8.4.2(@types/node@24.19.4))':
+  '@vitest/mocker@5.1.2(vite@8.4.2(@types/node@24.19.5))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
       estree-walker: 3.0.3
       magic-string: 1.4.5
     optionalDependencies:
-      vite: 8.4.2(@types/node@24.19.4)
+      vite: 8.4.2(@types/node@24.19.5)
 
   '@vitest/spy@5.1.2': {}
 
@@ -3701,11 +3696,10 @@ snapshots:
       dunder-proto: 1.0.1
       es-object-atoms: 1.1.2
 
-  glob@14.0.6:
+  glob@15.0.9:
     dependencies:
-      minimatch: 11.0.10
-      minipass: 7.1.3
-      path-scurry: 3.0.0
+      minimatch: 11.0.19
+      path-scurry: 4.1.4
 
   google-auth-library@11.4.1:
     dependencies:
@@ -3947,12 +3941,10 @@ snapshots:
     dependencies:
       mime-db: 1.54.0
 
-  minimatch@11.0.10:
+  minimatch@11.0.19:
     dependencies:
-      '@isaacs/nonrecursive-glob-match': 1.1.0
+      '@isaacs/nonrecursive-glob-match': 1.1.9
       brace-expansion: 5.0.12
-
-  minipass@7.1.3: {}
 
   ms@2.1.3: {}
 
@@ -4023,10 +4015,7 @@ snapshots:
 
   path-key@3.1.1: {}
 
-  path-scurry@3.0.0:
-    dependencies:
-      lru-cache: 11.6.0
-      minipass: 7.1.3
+  path-scurry@4.1.4: {}
 
   path-to-regexp@8.4.2: {}
 
@@ -4062,7 +4051,7 @@ snapshots:
       '@protobufjs/path': 1.1.2
       '@protobufjs/pool': 1.1.0
       '@protobufjs/utf8': 1.1.1
-      '@types/node': 24.19.4
+      '@types/node': 24.19.5
       long: 5.3.2
 
   proxy-addr@2.0.8:
@@ -4118,9 +4107,9 @@ snapshots:
 
   retry@0.13.1: {}
 
-  rimraf@6.1.4:
+  rimraf@6.1.5:
     dependencies:
-      glob: 14.0.6
+      glob: 15.0.9
       package-json-from-dist: 1.0.1
 
   rolldown@1.4.0:
@@ -4284,7 +4273,7 @@ snapshots:
       fdir: 6.5.0(picomatch@4.0.7)
       picomatch: 4.0.7
 
-  together-ai@1.3.0: {}
+  together-ai@1.4.0: {}
 
   toidentifier@1.0.1: {}
 
@@ -4292,14 +4281,14 @@ snapshots:
 
   tslib@2.8.1: {}
 
-  turbo@2.11.14:
+  turbo@2.11.17:
     optionalDependencies:
-      '@turbo/darwin-64': 2.11.14
-      '@turbo/darwin-arm64': 2.11.14
-      '@turbo/linux-64': 2.11.14
-      '@turbo/linux-arm64': 2.11.14
-      '@turbo/windows-64': 2.11.14
-      '@turbo/windows-arm64': 2.11.14
+      '@turbo/darwin-64': 2.11.17
+      '@turbo/darwin-arm64': 2.11.17
+      '@turbo/linux-64': 2.11.17
+      '@turbo/linux-arm64': 2.11.17
+      '@turbo/windows-64': 2.11.17
+      '@turbo/windows-arm64': 2.11.17
 
   type-is@2.1.0:
     dependencies:
@@ -4341,7 +4330,7 @@ snapshots:
 
   vary@1.1.2: {}
 
-  vite@8.4.2(@types/node@24.19.4):
+  vite@8.4.2(@types/node@24.19.5):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -4349,14 +4338,14 @@ snapshots:
       rolldown: 1.4.0
       tinyglobby: 0.2.17
     optionalDependencies:
-      '@types/node': 24.19.4
+      '@types/node': 24.19.5
       fsevents: 2.3.3
       napi-windows-process-start-time: 0.1.0
 
-  vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.4)(vite@8.4.2(@types/node@24.19.4)):
+  vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(vite@8.4.2(@types/node@24.19.5)):
     dependencies:
       '@types/chai': 5.2.2
-      '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@24.19.4))
+      '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@24.19.5))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -4367,11 +4356,11 @@ snapshots:
       tinybench: 6.2.5
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
-      vite: 8.4.2(@types/node@24.19.4)
+      vite: 8.4.2(@types/node@24.19.5)
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
-      '@types/node': 24.19.4
+      '@types/node': 24.19.5
     transitivePeerDependencies:
       - msw
 
