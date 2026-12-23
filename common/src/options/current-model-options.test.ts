@@ -178,8 +178,7 @@ describe('current reasoning model options', () => {
         [Providers.bedrock, 'us.anthropic.claude-sonnet-5-5'],
         [Providers.bedrock_mantle, 'anthropic.claude-sonnet-5-5'],
         [Providers.vertexai, 'claude-sonnet-5-5'],
-        [Providers.anthropic, 'claude-sonnet-5-6'],
-        [Providers.anthropic, 'claude-sonnet-6'],
+        [Providers.anthropic, 'claude-sonnet-5-5-20260901'],
     ])('offers Sonnet thinking mode through %s for %s', (provider, model) => {
         const options = getOptions(model, provider).options;
         expect(options.find((option) => option.name === 'thinking_mode')).toMatchObject({
@@ -190,14 +189,24 @@ describe('current reasoning model options', () => {
         expect(options.map((option) => option.name)).not.toContain('thinking_budget_tokens');
     });
 
-    it.each(['claude-sonnet-5', 'claude-sonnet-5-4', 'claude-sonnet-4-6', 'claude-opus-5-5', 'claude-haiku-5-5'])(
-        'does not advertise between-tools thinking for %s',
-        (model) => {
-            expect(getOptions(model, Providers.anthropic).options.map((option) => option.name)).not.toContain(
-                'thinking_mode',
-            );
-        },
-    );
+    it.each([
+        [Providers.anthropic, 'claude-sonnet-5'],
+        [Providers.anthropic, 'claude-sonnet-5-4'],
+        [Providers.anthropic, 'claude-sonnet-4-6'],
+        [Providers.anthropic, 'claude-opus-5-5'],
+        [Providers.anthropic, 'claude-haiku-5-5'],
+        [Providers.anthropic, 'claude-sonnet-5-6'],
+        [Providers.bedrock, 'us.anthropic.claude-sonnet-5-6'],
+        [Providers.bedrock_mantle, 'anthropic.claude-sonnet-5-6'],
+        [Providers.vertexai, 'claude-sonnet-5-6'],
+        [Providers.azure_foundry, 'deployment::claude-sonnet-5-6'],
+        [Providers.anthropic, 'claude-sonnet-5-6-20261221'],
+        [Providers.anthropic, 'claude-sonnet-5-7'],
+        [Providers.anthropic, 'claude-opus-5-6'],
+        [Providers.anthropic, 'claude-sonnet-6'],
+    ])('does not advertise between-tools thinking through %s for %s', (provider, model) => {
+        expect(getOptions(model, provider).options.map((option) => option.name)).not.toContain('thinking_mode');
+    });
 
     it('advertises forward-compatible Claude effort for all current families', () => {
         expect(effortValues('claude-fable-5', Providers.anthropic)).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);

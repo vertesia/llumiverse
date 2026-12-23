@@ -127,9 +127,14 @@ export function buildClaudeEffortOptions(model: string): ModelOptionInfoItem[] {
     ];
 }
 
-/** Thinking mode selector for Sonnet 5.5 and later Sonnet generations. */
+/**
+ * Thinking mode selector for Sonnet 5.5, the only model that accepts `between_tools` thinking. Sonnet 5.6 rejects it
+ * with a 400 at every effort level (https://platform.claude.com/docs/en/models/sonnet-5-6/whats-new-sonnet-5-6), so
+ * later Sonnet generations follow 5.6 and do not offer it.
+ */
 export function buildClaudeThinkingModeOption(model: string): ModelOptionInfoItem[] {
-    if (parseClaudeVersion(model)?.variant !== 'sonnet' || !isClaudeVersionGTE(model, 5, 5)) return [];
+    const version = parseClaudeVersion(model);
+    if (version?.variant !== 'sonnet' || version.major !== 5 || version.minor !== 5) return [];
     return [
         {
             name: 'thinking_mode',
