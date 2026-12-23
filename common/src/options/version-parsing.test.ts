@@ -86,18 +86,22 @@ describe('Claude model version parsing', () => {
         },
     );
 
-    it.each(['claude-opus-5-5', 'claude-haiku-5-5', 'us.anthropic.claude-haiku-5-5', 'claude-haiku-6'])(
-        'marks medium as the default effort for %s',
-        (model) => {
-            expect(getAvailableEffortLevels(model)).toEqual({
-                Low: 'low',
-                'Medium (default)': 'medium',
-                High: 'high',
-                'Extra High': 'xhigh',
-                Max: 'max',
-            });
-        },
-    );
+    it.each([
+        'claude-opus-5-5',
+        'claude-haiku-5-5',
+        'us.anthropic.claude-haiku-5-5',
+        'claude-haiku-6',
+        'claude-sonnet-5-6',
+        'global.anthropic.claude-sonnet-5-6',
+    ])('marks medium as the default effort for %s', (model) => {
+        expect(getAvailableEffortLevels(model)).toEqual({
+            Low: 'low',
+            'Medium (default)': 'medium',
+            High: 'high',
+            'Extra High': 'xhigh',
+            Max: 'max',
+        });
+    });
 });
 
 describe('Claude dotted versions from aggregators', () => {

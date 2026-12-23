@@ -662,8 +662,11 @@ export function getAvailableEffortLevels(modelString: string): Record<string, Cl
         return null;
     }
     const version = parseClaudeVersion(modelString);
+    // Medium is the provider default on Opus 5.5+, Sonnet 5.6+ and Haiku 5.5+.
+    // https://platform.claude.com/docs/en/build-with-claude/effort
     const mediumIsDefault =
         (version?.variant === 'opus' && version.major === 5 && version.minor >= 5) ||
+        (version?.variant === 'sonnet' && version.major === 5 && version.minor >= 6) ||
         (version?.variant === 'haiku' && isClaudeVersionGTE(modelString, 5, 5));
     const levels: Record<string, ClaudeEffortLevel> = {
         Low: 'low',

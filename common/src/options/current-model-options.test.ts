@@ -190,19 +190,19 @@ describe('current reasoning model options', () => {
     });
 
     it.each([
-        'claude-sonnet-5',
-        'claude-sonnet-5-4',
-        'claude-sonnet-4-6',
-        'claude-opus-5-5',
-        'claude-haiku-5-5',
-        'claude-sonnet-5-6',
-        'us.anthropic.claude-sonnet-5-6',
-        'claude-opus-5-6',
-        'claude-sonnet-6',
-    ])('does not advertise between-tools thinking for %s', (model) => {
-        expect(getOptions(model, Providers.anthropic).options.map((option) => option.name)).not.toContain(
-            'thinking_mode',
-        );
+        [Providers.anthropic, 'claude-sonnet-5'],
+        [Providers.anthropic, 'claude-sonnet-5-4'],
+        [Providers.anthropic, 'claude-sonnet-4-6'],
+        [Providers.anthropic, 'claude-opus-5-5'],
+        [Providers.anthropic, 'claude-haiku-5-5'],
+        [Providers.anthropic, 'claude-sonnet-5-6'],
+        [Providers.bedrock, 'us.anthropic.claude-sonnet-5-6'],
+        [Providers.bedrock_mantle, 'anthropic.claude-sonnet-5-6'],
+        [Providers.vertexai, 'claude-sonnet-5-6'],
+        [Providers.anthropic, 'claude-opus-5-6'],
+        [Providers.anthropic, 'claude-sonnet-6'],
+    ])('does not advertise between-tools thinking through %s for %s', (provider, model) => {
+        expect(getOptions(model, provider).options.map((option) => option.name)).not.toContain('thinking_mode');
     });
 
     it('advertises forward-compatible Claude effort for all current families', () => {
