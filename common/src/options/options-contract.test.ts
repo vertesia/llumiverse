@@ -124,6 +124,39 @@ describe('option factory contracts', () => {
         ).toBe(false);
     });
 
+    it('offers OpenRouter only the sampling options Claude accepts', () => {
+        const names = (model: string) => getOptions(model, Providers.openrouter).options.map((option) => option.name);
+        for (const model of [
+            'anthropic/claude-opus-5.6',
+            'anthropic/claude-sonnet-5.6:batch',
+            'anthropic/claude-opus-4.7',
+            'anthropic/claude-haiku-5.5',
+            'anthropic/claude-fable-5.2',
+            'anthropic/claude-mythos-5.2',
+            'anthropic/claude-opus-6',
+        ]) {
+            for (const name of ['temperature', 'top_p', 'presence_penalty', 'frequency_penalty']) {
+                expect(names(model), model).not.toContain(name);
+            }
+            expect(names(model), model).toContain('effort');
+        }
+        // OpenRouter's rolling aliases point at the newest generation and list no sampling options either.
+        for (const model of ['~anthropic/claude-opus-latest', '~anthropic/claude-haiku-latest']) {
+            for (const name of ['temperature', 'top_p', 'presence_penalty', 'frequency_penalty']) {
+                expect(names(model), model).not.toContain(name);
+            }
+        }
+        for (const model of ['anthropic/claude-opus-4.6', 'anthropic/claude-sonnet-4.5', 'anthropic/claude-3-haiku']) {
+            const older = names(model);
+            expect(older, model).toEqual(expect.arrayContaining(['temperature', 'top_p']));
+            expect(older, model).not.toContain('presence_penalty');
+            expect(older, model).not.toContain('frequency_penalty');
+        }
+        expect(names('openai/gpt-4o')).toEqual(
+            expect.arrayContaining(['temperature', 'top_p', 'presence_penalty', 'frequency_penalty']),
+        );
+    });
+
     it('allows fractional Imagen mask dilation', () => {
         const info = getOptions('imagen-3.0-capability-001', Providers.vertexai, {
             _option_id: 'vertexai-imagen',
