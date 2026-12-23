@@ -513,7 +513,7 @@ export type ClaudeFastModeStatus = 'research_preview' | 'available';
  * `speed: "fast"` and Opus 4.6 ignores it.
  * https://platform.claude.com/docs/en/build-with-claude/fast-mode#feature-availability
  *
- * Other platforms differ. Vertex AI takes `speed` for Fable and Mythos 5.2 and later only (see
+ * Other platforms differ. Vertex AI takes `speed` for Opus 5.6 and later and for Fable and Mythos 5.2 and later (see
  * {@link supportsVertexAIClaudeFastMode}), Microsoft Foundry serves fast mode as a separate `-fast` model and
  * rejects `speed`, and Amazon Bedrock has no fast mode.
  *
@@ -544,16 +544,27 @@ export function supportsClaudeFastMode(modelString: string): boolean {
 }
 
 /**
- * Check if Claude on Vertex AI (Claude Models on Google Cloud, Google managed) takes `speed: "fast"`: Fable and
- * Mythos 5.2 and later, where fast mode is generally available and needs no beta header. Opus fast mode is not
- * served there.
+ * Check if Claude on Vertex AI (Claude Models on Google Cloud, Google managed) takes `speed: "fast"`: Opus 5.6 and
+ * later, and Fable and Mythos 5.2 and later, where fast mode is generally available and needs no beta header. Opus 5.5
+ * and earlier have no fast mode on the Google-managed offer.
+ * https://docs.cloud.google.com/vertex-ai/generative-ai/docs/partner-models/claude
+ *
+ * The no-beta decision and the option label come from {@link getClaudeFastModeStatus}, which reports `available` for
+ * every model this function accepts.
  *
  * @param modelString - The model identifier string
  * @returns true if the model supports fast mode on Vertex AI
  */
 export function supportsVertexAIClaudeFastMode(modelString: string): boolean {
-    const variant = parseClaudeVersion(modelString)?.variant;
-    return (variant === 'fable' || variant === 'mythos') && isClaudeVersionGTE(modelString, 5, 2);
+    switch (parseClaudeVersion(modelString)?.variant) {
+        case 'opus':
+            return isClaudeVersionGTE(modelString, 5, 6);
+        case 'fable':
+        case 'mythos':
+            return isClaudeVersionGTE(modelString, 5, 2);
+        default:
+            return false;
+    }
 }
 
 /**

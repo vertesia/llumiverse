@@ -373,9 +373,15 @@ describe('Claude fast mode on Vertex AI', () => {
         ['locations/global/publishers/anthropic/models/claude-fable-5-2@20261109', true],
         ['claude-fable-5-1', false],
         ['claude-mythos-5', false],
+        ['claude-opus-5-6', true],
+        ['claude-opus-5-6@20261221', true],
+        ['claude-opus-5-7', true],
+        ['claude-opus-6', true],
+        ['locations/global/publishers/anthropic/models/claude-opus-5-6', true],
         ['claude-opus-5-5', false],
-        ['claude-opus-6', false],
+        ['claude-opus-5', false],
         ['claude-sonnet-5-5', false],
+        ['claude-sonnet-5-6', false],
         ['gemini-3-pro', false],
     ] as const)('classifies %s as %s', (model, supported) => {
         expect(supportsVertexAIClaudeFastMode(model)).toBe(supported);
