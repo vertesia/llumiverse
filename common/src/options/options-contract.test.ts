@@ -146,7 +146,7 @@ describe('option factory contracts', () => {
                 expect(names(model), model).not.toContain(name);
             }
         }
-        for (const model of ['anthropic/claude-opus-4.6', 'anthropic/claude-sonnet-4.5']) {
+        for (const model of ['anthropic/claude-opus-4.6', 'anthropic/claude-sonnet-4.5', 'anthropic/claude-3-haiku']) {
             const older = names(model);
             expect(older, model).toEqual(expect.arrayContaining(['temperature', 'top_p']));
             expect(older, model).not.toContain('presence_penalty');
