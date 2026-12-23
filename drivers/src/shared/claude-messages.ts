@@ -30,7 +30,6 @@ import type { MessageCreateParamsBase, RawMessageStreamEvent, Tool } from '@anth
 import type { ErrorResponse, ErrorType, InvalidRequestErrorObject } from '@anthropic-ai/sdk/resources/shared.js';
 import {
     AGENT_PROMPT_CACHE_KEY_PREFIX,
-    discardsToolCalls,
     getClaudeMaxTokensLimit,
     isTextAttachmentMimeType,
     JSON_SCHEMA_INSTRUCTION_PREFIX,
@@ -80,7 +79,6 @@ import {
     CLAUDE_CUT_OFF_STOP_REASONS,
     claudeFinishReason,
     logClaudeRefusal,
-    logClaudeSchemaEnforcementFailure,
     logClaudeTruncation,
 } from './claude-stop-reason.js';
 import {
@@ -1633,13 +1631,6 @@ function finalizeClaudeConversation(
     options: ExecutionOptions,
     thread: ClaudeThreadRequest<ClaudeMessageCreateParams>,
 ): ClaudePrompt {
-    // A response that failed its schema stays out of the history, as Anthropic's recovery steps say: return the
-    // conversation the request started from, untouched, so the same call can be sent again. Its thread is cleared.
-    // https://platform.claude.com/docs/en/build-with-claude/structured-outputs/output-that-never-matches
-    if (discardsToolCalls(result.stop_reason)) {
-        const initial = (options.conversation as ClaudePrompt | undefined) ?? { messages: [] };
-        return thread.record(initial, result, []);
-    }
     const reply = createPromptFromResponse(result);
     // The reply as the next request sends it, recorded before the history rewrites below.
     const sentReply = sanitizeMessages(reply.messages);
@@ -1822,6 +1813,7 @@ export async function executeClaudeCompletion(
         }
         return { result: compactionDeltas.apply(await opened.stream.finalMessage()), transformations };
     });
+    if (isClaudeSchemaEnforcementFailure(result.stop_reason)) throw new ClaudeSchemaEnforcementError(result.id);
     logClaudeTruncation(logger, result.stop_reason, { provider, model: options.model });
     logClaudeRefusal(logger, result.stop_reason, {
         provider,
@@ -1829,12 +1821,6 @@ export async function executeClaudeCompletion(
         streaming: false,
         response_id: result.id,
         details: result.stop_details,
-    });
-    logClaudeSchemaEnforcementFailure(logger, result.stop_reason, {
-        provider,
-        model: options.model,
-        streaming: false,
-        response_id: result.id,
     });
     logClaudeInputTransformations(logger, transformations, { provider, model: options.model });
 
@@ -1850,8 +1836,7 @@ export async function executeClaudeCompletion(
         lastBlock?.type === 'tool_use' && CLAUDE_CUT_OFF_STOP_REASONS.has(result.stop_reason ?? '')
             ? result.content.slice(0, -1)
             : result.content;
-    // A response that failed its schema must not run any of its tool calls.
-    const tool_use = discardsToolCalls(result.stop_reason) ? undefined : collectClaudeTools(toolBlocks);
+    const tool_use = collectClaudeTools(toolBlocks);
 
     const processedConversation = finalizeClaudeConversation(conversation, result, options, thread);
 
@@ -1925,6 +1910,10 @@ export async function streamClaudeCompletion(
                     service_tier: claudeServiceTier(streamEvent.message.usage as AnthropicUsageLike),
                 } satisfies CompletionChunkObject;
             case 'message_delta':
+                // Thrown at the stop reason, before the stream ends, so an interrupted stream cannot keep the output.
+                if (isClaudeSchemaEnforcementFailure(streamEvent.delta.stop_reason)) {
+                    throw new ClaudeSchemaEnforcementError(responseId);
+                }
                 if (streamEvent.delta.stop_reason) stopReasonReceived = true;
                 logClaudeTruncation(logger, streamEvent.delta.stop_reason, { provider, model: options.model });
                 logClaudeRefusal(logger, streamEvent.delta.stop_reason, {
@@ -1933,12 +1922,6 @@ export async function streamClaudeCompletion(
                     streaming: true,
                     response_id: responseId,
                     details: streamEvent.delta.stop_details,
-                });
-                logClaudeSchemaEnforcementFailure(logger, streamEvent.delta.stop_reason, {
-                    provider,
-                    model: options.model,
-                    streaming: true,
-                    response_id: responseId,
                 });
                 logClaudeInputTransformations(logger, transformations, { provider, model: options.model });
                 return {
@@ -2080,6 +2063,32 @@ export class ClaudeInvalidRequestError extends AnthropicError {
     }
 }
 
+/**
+ * A Claude response that stopped with `schema_enforcement_failed`: its output under structured outputs or strict tool
+ * use did not match the schema. Anthropic's recovery steps are to discard the response, run none of its tool calls,
+ * keep it out of the conversation and send the request again, so the driver returns no completion and raises this
+ * instead, as a retryable error. On a message thread the next attempt has to start a new thread.
+ * https://platform.claude.com/docs/en/build-with-claude/structured-outputs/output-that-never-matches
+ */
+export class ClaudeSchemaEnforcementError extends AnthropicError {
+    readonly responseId: string | undefined;
+
+    constructor(responseId?: string) {
+        super(
+            `The output did not match its schema (stop reason schema_enforcement_failed${
+                responseId ? `, response ${responseId}` : ''
+            }); the response was discarded, send the request again`,
+        );
+        this.name = 'ClaudeSchemaEnforcementError';
+        this.responseId = responseId;
+    }
+}
+
+/** Whether a Claude stop reason means the response failed its schema and has to be discarded. */
+function isClaudeSchemaEnforcementFailure(stopReason: string | null | undefined): boolean {
+    return stopReason === 'schema_enforcement_failed';
+}
+
 /** Whether an error comes from any copy of the Anthropic SDK. */
 export function isAnthropicSdkError(error: unknown): error is AnthropicError {
     return error instanceof AnthropicError || errorClassNames(error).has('AnthropicError');
@@ -2094,6 +2103,16 @@ export function isAnthropicApiError(error: unknown): error is APIError {
 
 export function formatAnthropicLlumiverseError(error: unknown, context: LlumiverseErrorContext): LlumiverseError {
     if (error instanceof ClaudeStreamError) {
+        return new LlumiverseError(
+            `[${context.provider}] ${error.message}`,
+            true,
+            context,
+            error,
+            undefined,
+            error.name,
+        );
+    }
+    if (error instanceof ClaudeSchemaEnforcementError) {
         return new LlumiverseError(
             `[${context.provider}] ${error.message}`,
             true,

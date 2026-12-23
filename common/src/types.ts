@@ -560,11 +560,8 @@ export interface Completion {
     finish_reason?: 'stop' | 'length' | 'tool_use' | string;
 
     /**
-     * Set only if a result validation error occurred, otherwise if the result is valid the error field is undefined.
-     * It is set when the result_schema is set and the result could not be parsed as a json or does not match the
-     * schema, and also when the provider itself reports that the output did not match its schema (Claude
-     * `schema_enforcement_failed`): then `result` is empty, the failed output is in `data`, and `conversation` is the
-     * one the request started from, so the same prompt can be sent again.
+     * Set only if a result validation error occurred, otherwise if the result is valid the error field is undefined
+     * This can only be set if the result_schema is set and the result could not be parsed as a json or if the result does not match the schema
      */
     error?: ResultValidationError;
 

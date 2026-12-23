@@ -46,19 +46,3 @@ export function logClaudeRefusal(
     if (reason !== 'refusal') return;
     logModelRefusal(logger, { ...context, finish_reason: claudeFinishReason(reason), provider_finish_reason: reason });
 }
-
-/**
- * Log a Claude `schema_enforcement_failed` stop: output under structured outputs or strict tool use did not match its
- * schema, so the response's tool calls are discarded.
- */
-export function logClaudeSchemaEnforcementFailure(
-    logger: Logger | undefined,
-    reason: string | null | undefined,
-    context: { provider: string; model: string; streaming: boolean; response_id?: string },
-): void {
-    if (reason !== 'schema_enforcement_failed') return;
-    logger?.warn(
-        { ...context, finish_reason: reason },
-        '[Claude] Output did not match its schema; the response and its tool calls are discarded',
-    );
-}

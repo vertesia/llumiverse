@@ -267,10 +267,6 @@ describe.each<Mode>(['execute', 'stream'])('Claude message threads (%s)', (mode)
         ['a refusal', reply('msg-2', [{ type: 'text', text: 'No.' }], 'refusal')],
         ['a paused turn', reply('msg-2', [{ type: 'text', text: 'Searching.' }], 'pause_turn')],
         [
-            'output that failed its schema',
-            reply('msg-2', [{ type: 'text', text: '{"tot' }], 'schema_enforcement_failed'),
-        ],
-        [
             'a tool call cut off at the token limit',
             reply('msg-2', [{ type: 'tool_use', id: 'call-x', name: 'lookup', input: {} }], 'max_tokens'),
         ],

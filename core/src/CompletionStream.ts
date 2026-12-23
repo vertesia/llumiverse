@@ -4,7 +4,6 @@ import {
     type CompletionStream,
     type DriverCompletionStream,
     type DriverOptions,
-    discardsToolCalls,
     type ExecutionOptions,
     type ExecutionResponse,
     type ExecutionTokenUsage,
@@ -249,8 +248,6 @@ export function finalizeStreamingToolUse(
     context: { provider: string; model: string },
 ): ToolUse<unknown>[] | undefined {
     if (!toolUseArray) return undefined;
-    // Some stops (Claude `schema_enforcement_failed`) mean no call from the response may run, complete or not.
-    if (discardsToolCalls(finishReason)) return undefined;
     const cutOff = isCutOffFinishReason(finishReason);
     // Calls stream one after another, so only the last one can have been cut off.
     const lastTool = toolUseArray.at(-1);
