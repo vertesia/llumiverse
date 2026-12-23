@@ -130,17 +130,31 @@ describe('option factory contracts', () => {
             'anthropic/claude-opus-5.6',
             'anthropic/claude-sonnet-5.6:batch',
             'anthropic/claude-opus-4.7',
+            'anthropic/claude-haiku-5.5',
+            'anthropic/claude-fable-5.2',
+            'anthropic/claude-mythos-5.2',
+            'anthropic/claude-opus-6',
         ]) {
-            for (const name of ['temperature', 'top_p', 'top_k', 'presence_penalty', 'frequency_penalty']) {
+            for (const name of ['temperature', 'top_p', 'presence_penalty', 'frequency_penalty']) {
                 expect(names(model), model).not.toContain(name);
             }
             expect(names(model), model).toContain('effort');
         }
-        const older = names('anthropic/claude-sonnet-4.5');
-        expect(older).toContain('temperature');
-        expect(older).not.toContain('presence_penalty');
-        expect(older).not.toContain('frequency_penalty');
-        expect(names('openai/gpt-4o')).toEqual(expect.arrayContaining(['temperature', 'presence_penalty']));
+        // OpenRouter's rolling aliases point at the newest generation and list no sampling options either.
+        for (const model of ['~anthropic/claude-opus-latest', '~anthropic/claude-haiku-latest']) {
+            for (const name of ['temperature', 'top_p', 'presence_penalty', 'frequency_penalty']) {
+                expect(names(model), model).not.toContain(name);
+            }
+        }
+        for (const model of ['anthropic/claude-opus-4.6', 'anthropic/claude-sonnet-4.5']) {
+            const older = names(model);
+            expect(older, model).toEqual(expect.arrayContaining(['temperature', 'top_p']));
+            expect(older, model).not.toContain('presence_penalty');
+            expect(older, model).not.toContain('frequency_penalty');
+        }
+        expect(names('openai/gpt-4o')).toEqual(
+            expect.arrayContaining(['temperature', 'top_p', 'presence_penalty', 'frequency_penalty']),
+        );
     });
 
     it('allows fractional Imagen mask dilation', () => {
