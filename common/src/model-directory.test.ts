@@ -651,6 +651,7 @@ describe('central model directory', () => {
         ['meta/muse-glimmer-30b', 'text,image'],
         ['meta/muse-glimmer-30b:batch', 'text,image'],
         ['meta/muse-glimmer-1.5', 'text,image,video'],
+        ['meta/muse-image-1.0', 'text,image'],
         ['Muse-Glimmer-1.5-30B', 'text,image,video'],
     ])('describes %s input as %s', (model, expected) => {
         const input = resolveModelProfile(model, Providers.openai_compatible).capabilities.input;
