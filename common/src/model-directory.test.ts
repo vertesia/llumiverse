@@ -588,6 +588,14 @@ describe('central model directory', () => {
         expect(!!resolveModelProfile(model, Providers.openai_compatible).capabilities.input.audio).toBe(audio);
     });
 
+    it('keeps the Vertex Muse table, which serves no audio, ahead of the canonical capabilities', () => {
+        const input = resolveModelProfile('meta/muse-ember-1.0', Providers.vertexai).capabilities.input;
+        expect(input.audio).toBeFalsy();
+        expect(resolveModelProfile('meta/muse-ember-1.0', Providers.openai_compatible).capabilities.input.audio).toBe(
+            true,
+        );
+    });
+
     // Each row is the input list the model's maker publishes.
     it.each([
         ['qwen/qwen3.5-plus-02-15', 'text,image,video'],
@@ -625,6 +633,12 @@ describe('central model directory', () => {
         ['unsloth/Inkling-2-Mini-GGUF:Q4_K_M', 'text,image'],
         ['thinkingmachines/inkling', 'text,image,audio'],
         ['thinkingmachines/inkling-small:batch', 'text,image,audio'],
+        ['thinkingmachines/inkling-20260715', 'text,image,audio'],
+        ['Inkling-Small-GGUF:Q4_K_M', 'text,image,audio'],
+        ['thinkingmachines/inkling_2_mini', 'text,image'],
+        ['inkling.2.mini', 'text,image'],
+        ['thinkingmachines/inkling-v2-small', 'text,image'],
+        ['thinkingmachines/inkling-3', 'text,image'],
         ['meta/muse-glimmer-30b', 'text,image'],
         ['meta/muse-glimmer-30b:batch', 'text,image'],
         ['meta/muse-glimmer-1.5', 'text,image,video'],

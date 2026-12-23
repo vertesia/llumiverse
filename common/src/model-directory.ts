@@ -410,10 +410,12 @@ function getCanonicalCapabilities(model: string, family: string): ModelCapabilit
             };
         case 'inkling':
             // Thinking Machines Inkling. Tool calls are served through Chat Completions and Responses. Every Inkling
-            // takes images; the first generation (Inkling, Inkling Small) also takes audio, Inkling 2 does not.
+            // takes images; the first generation (Inkling, Inkling Small) also takes audio, Inkling 2 does not, and
+            // later generations follow Inkling 2. A generation is a one- or two-digit number after `inkling` and any
+            // separator; a longer number is a dated snapshot (`inkling-20260715`) of the first generation.
             // https://thinkingmachines.ai/model-card/inkling/ and https://thinkingmachines.ai/model-card/inkling-2-small/
             return {
-                input: { text: true, image: true, audio: !/inkling-\d/.test(model) },
+                input: { text: true, image: true, audio: !/inkling[-_.:]v?\d{1,2}(?!\d)/.test(model) },
                 output: { text: true },
                 tool_support: true,
                 tool_support_streaming: true,
