@@ -1807,13 +1807,23 @@ export async function executeClaudeCompletion(
         const opened = await openClaudeStream(client, attempt.payload as MessageStreamParams, attempt.requestOptions);
         let transformations: InputTransformations;
         const compactionDeltas = new ClaudeCompactionDeltas();
+        let responseId: string | undefined;
         for await (const event of eventsThenOutcome(opened)) {
             transformations = trackInputTransformations(transformations, event);
             compactionDeltas.track(event);
+            if (event.type === 'message_start') responseId = event.message.id;
+            // Checked on the event, so a stream that ends before message_stop still reports this failure.
+            if (event.type === 'message_delta') {
+                throwOnClaudeSchemaEnforcementFailure(logger, event.delta.stop_reason, {
+                    provider,
+                    model: options.model,
+                    streaming: false,
+                    response_id: responseId,
+                });
+            }
         }
         return { result: compactionDeltas.apply(await opened.stream.finalMessage()), transformations };
     });
-    if (isClaudeSchemaEnforcementFailure(result.stop_reason)) throw new ClaudeSchemaEnforcementError(result.id);
     logClaudeTruncation(logger, result.stop_reason, { provider, model: options.model });
     logClaudeRefusal(logger, result.stop_reason, {
         provider,
@@ -1911,9 +1921,12 @@ export async function streamClaudeCompletion(
                 } satisfies CompletionChunkObject;
             case 'message_delta':
                 // Thrown at the stop reason, before the stream ends, so an interrupted stream cannot keep the output.
-                if (isClaudeSchemaEnforcementFailure(streamEvent.delta.stop_reason)) {
-                    throw new ClaudeSchemaEnforcementError(responseId);
-                }
+                throwOnClaudeSchemaEnforcementFailure(logger, streamEvent.delta.stop_reason, {
+                    provider,
+                    model: options.model,
+                    streaming: true,
+                    response_id: responseId,
+                });
                 if (streamEvent.delta.stop_reason) stopReasonReceived = true;
                 logClaudeTruncation(logger, streamEvent.delta.stop_reason, { provider, model: options.model });
                 logClaudeRefusal(logger, streamEvent.delta.stop_reason, {
@@ -2072,6 +2085,8 @@ export class ClaudeInvalidRequestError extends AnthropicError {
  */
 export class ClaudeSchemaEnforcementError extends AnthropicError {
     readonly responseId: string | undefined;
+    /** Read by the completion stream: the partial completion it keeps for usage gets no result. */
+    readonly discardOutput = true;
 
     constructor(responseId?: string) {
         super(
@@ -2084,9 +2099,21 @@ export class ClaudeSchemaEnforcementError extends AnthropicError {
     }
 }
 
-/** Whether a Claude stop reason means the response failed its schema and has to be discarded. */
-function isClaudeSchemaEnforcementFailure(stopReason: string | null | undefined): boolean {
-    return stopReason === 'schema_enforcement_failed';
+/**
+ * Throw {@link ClaudeSchemaEnforcementError} when a stop reason says the response failed its schema, after logging
+ * it: a schema the input can never satisfy fails every retry, and the log shows the repeats.
+ */
+function throwOnClaudeSchemaEnforcementFailure(
+    logger: Logger | undefined,
+    stopReason: string | null | undefined,
+    context: { provider: string; model: string; streaming: boolean; response_id?: string },
+): void {
+    if (stopReason !== 'schema_enforcement_failed') return;
+    logger?.warn(
+        { ...context, finish_reason: stopReason },
+        '[Claude] Output did not match its schema; the response is discarded and a retryable error raised',
+    );
+    throw new ClaudeSchemaEnforcementError(context.response_id);
 }
 
 /** Whether an error comes from any copy of the Anthropic SDK. */

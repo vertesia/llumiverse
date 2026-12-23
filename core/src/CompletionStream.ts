@@ -635,7 +635,8 @@ export class DefaultCompletionStream<PromptT = unknown> extends ManagedCompletio
             // that were actually billed even though no canonical conversation can be finalized.
             if (resultTokens !== undefined) {
                 this.completion = stripAudioFromCompletion({
-                    result: accumulatedResults,
+                    // An error that marks the output as discarded keeps only the usage.
+                    result: discardsOutput(error) ? [] : accumulatedResults,
                     prompt: this.driver.formatDebugPrompt(this.prompt),
                     execution_time: Date.now() - start,
                     token_usage: accumulatedUsage(),
@@ -795,4 +796,18 @@ export class FallbackCompletionStream<PromptT = unknown> extends ManagedCompleti
             });
         }
     }
+}
+
+/**
+ * Whether a stream error says its output must not be used, such as a response the provider reported as failing its
+ * schema, on it or on the errors it wraps. The partial completion kept for usage telemetry then carries no result.
+ */
+function discardsOutput(error: unknown): boolean {
+    // The driver may already have wrapped it in a LlumiverseError, which keeps it as its original error.
+    for (let current = error, depth = 0; current && typeof current === 'object' && depth < 5; depth++) {
+        const candidate = current as { discardOutput?: unknown; originalError?: unknown; cause?: unknown };
+        if (candidate.discardOutput === true) return true;
+        current = candidate.originalError ?? candidate.cause;
+    }
+    return false;
 }

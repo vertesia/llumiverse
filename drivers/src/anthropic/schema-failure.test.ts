@@ -7,6 +7,8 @@
 import type { Message, RawMessageStreamEvent } from '@anthropic-ai/sdk/resources/messages.js';
 import { type ExecutionOptions, LlumiverseError, PromptRole } from '@llumiverse/common';
 import { describe, expect, it, vi } from 'vitest';
+import { BedrockDriver } from '../bedrock/index.js';
+import { ClaudeSchemaEnforcementError } from '../shared/claude-messages.js';
 import { AnthropicDriver } from './index.js';
 
 const searchCall = { type: 'tool_use', id: 'toolu_search', name: 'search', input: { query: 'expenses 2025' } };
@@ -46,7 +48,7 @@ const events = [
     { type: 'message_stop' },
 ] as unknown as RawMessageStreamEvent[];
 
-function driverWithStream(streamed: RawMessageStreamEvent[] = events) {
+function driverWithStream(streamed: RawMessageStreamEvent[] = events, interrupted = false) {
     const driver = new AnthropicDriver({ apiKey: 'test' });
     vi.spyOn(driver.client.messages, 'stream').mockImplementation(
         () =>
@@ -55,6 +57,7 @@ function driverWithStream(streamed: RawMessageStreamEvent[] = events) {
                     for (const event of streamed) yield event;
                 },
                 async finalMessage() {
+                    if (interrupted) throw new Error('stream ended without message_stop');
                     return failed;
                 },
             }) as never,
@@ -75,11 +78,18 @@ const segments = [{ role: PromptRole.user, content: 'What was the total spend in
 
 async function drain(driver: AnthropicDriver) {
     const stream = await driver.stream(segments, options);
-    for await (const _chunk of stream) {
-        // drain
-    }
-    return stream.completion;
+    const error = await (async () => {
+        for await (const _chunk of stream) {
+            // drain
+        }
+    })().then(
+        () => undefined,
+        (e: unknown) => e,
+    );
+    return { error, completion: stream.completion };
 }
+
+const interruptedEvents = events.filter((event) => event.type !== 'message_stop');
 
 function expectSchemaFailure(error: unknown) {
     expect(error).toBeInstanceOf(LlumiverseError);
@@ -91,8 +101,11 @@ function expectSchemaFailure(error: unknown) {
 }
 
 describe('a Claude schema failure through the driver', () => {
-    it('rejects execute with a retryable error and returns no completion', async () => {
-        const driver = driverWithStream();
+    it.each([
+        ['a complete stream', events, false],
+        ['a stream that ends before message_stop', interruptedEvents, true],
+    ])('rejects execute with a retryable error after %s', async (_label, streamed, interrupted) => {
+        const driver = driverWithStream(streamed, interrupted);
         const error = await driver.execute(segments, options).then(
             () => undefined,
             (e: unknown) => e,
@@ -100,20 +113,28 @@ describe('a Claude schema failure through the driver', () => {
         expectSchemaFailure(error);
     });
 
-    it('fails the stream at the stop reason', async () => {
-        const error = await drain(driverWithStream()).then(
-            () => undefined,
-            (e: unknown) => e,
-        );
+    it.each([
+        ['at the stop reason', events, false],
+        ['even when it ends before message_stop', interruptedEvents, true],
+    ])('fails the stream %s and keeps only the usage', async (_label, streamed, interrupted) => {
+        const { error, completion } = await drain(driverWithStream(streamed, interrupted));
         expectSchemaFailure(error);
+        // The partial completion kept for usage telemetry carries none of the discarded output.
+        expect(completion?.result).toEqual([]);
+        expect(completion?.tool_use).toBeUndefined();
+        expect(completion?.conversation).toBeUndefined();
+        expect(completion?.token_usage?.prompt).toBe(2);
     });
 
-    it('fails the stream even when it ends before message_stop', async () => {
-        const interrupted = events.filter((event) => event.type !== 'message_stop');
-        const error = await drain(driverWithStream(interrupted)).then(
-            () => undefined,
-            (e: unknown) => e,
-        );
-        expectSchemaFailure(error);
+    it('stays retryable through the Bedrock error formatting', () => {
+        const driver = new BedrockDriver({ region: 'us-east-1' });
+        const error = driver.formatLlumiverseError(new ClaudeSchemaEnforcementError('msg-1'), {
+            provider: 'bedrock',
+            model: 'us.anthropic.claude-sonnet-5-6',
+            operation: 'execute',
+        });
+        expect(error.retryable).toBe(true);
+        expect(error.name).toBe('ClaudeSchemaEnforcementError');
+        expect(error.message).toContain('msg-1');
     });
 });
