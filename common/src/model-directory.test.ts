@@ -516,6 +516,9 @@ describe('central model directory', () => {
         ['tencent/hy3-preview', ['none', 'low', 'high']],
         ['tencent/hy5', ['none', 'low', 'high']],
         ['tencent/hy4-flash', undefined],
+        ['tencent/hy4.1-flash', ['none', 'high']],
+        ['tencent/hy5-flash', ['none', 'high']],
+        ['tencent/hy4.1', ['none', 'low', 'high']],
         ['tencent/hy-mt2-7b', undefined],
     ])('describes OpenRouter effort levels for %s', (model, levels) => {
         expect(resolveModelProfile(model, Providers.openrouter).reasoning_effort_levels).toEqual(levels);

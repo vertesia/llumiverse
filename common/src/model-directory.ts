@@ -719,9 +719,16 @@ function getOpenRouterReasoningEffortLevels(model: string, family: string): read
             // The V4 releases before V4.1 list different levels per snapshot, so they get no effort option here.
             return isDeepSeekVersionGte(model, 4, 1) ? ['none', 'low', 'high', 'max'] : undefined;
     }
-    // Tencent Hunyuan Hy 3+ (`hy3`, `hy4-preview`); the Flash tier and the `hy-mt` translation models take no effort.
-    const hunyuan = /(?:^|\/)hy(\d+)(?:-preview)?$/.exec(model);
-    if (hunyuan && Number(hunyuan[1]) >= 3) return ['none', 'low', 'high'];
+    // Tencent Hunyuan Hy 3+ (`hy3`, `hy4-preview`); the `hy-mt` translation models take no effort.
+    const hunyuan = /(?:^|\/)hy(\d+)(?:\.(\d+))?(-preview|-flash)?$/.exec(model);
+    if (hunyuan && Number(hunyuan[1]) >= 3) {
+        const major = Number(hunyuan[1]);
+        const minor = Number(hunyuan[2] ?? 0);
+        if (hunyuan[3] !== '-flash') return ['none', 'low', 'high'];
+        // Flash takes effort from Hy 4.1 on, with two levels: Tencent documents `high` and `no_think`
+        // (https://huggingface.co/tencent/Hy4.1-flash). Hy 4 Flash takes none.
+        if (major > 4 || (major === 4 && minor >= 1)) return ['none', 'high'];
+    }
     return undefined;
 }
 
