@@ -1,13 +1,12 @@
-import { getFormatAdapter } from './formats.js';
+import { getFormatAdapter, type RawIndexRange } from './formats.js';
 import {
-    deepClone,
     estimateSerializedChars,
     estimateTokensFromChars,
     extractContainer,
     rebuildContainer,
     type UnknownRecord,
 } from './helpers.js';
-import { enrichToolResultNames, inspectConversation, resolveFormatOrThrow } from './inspect.js';
+import { resolveFormatOrThrow } from './inspect.js';
 import {
     type AppliedEditSummary,
     ConversationEditError,
@@ -17,7 +16,7 @@ import {
     type IndexedTurn,
     type SplitToolPairPolicy,
 } from './types.js';
-import { validateConversation } from './validate.js';
+import { validateParsedConversation } from './validate.js';
 
 interface ToolPairLinks {
     /** For each turn index, every other turn index coupled to it via tool_call <-> tool_result. */
@@ -28,11 +27,11 @@ interface ToolPairLinks {
     resultTurnsByCallId: Map<string, number[]>;
 }
 
-function buildToolPairLinks(turns: IndexedTurn[]): ToolPairLinks {
+function buildToolPairLinks(turns: IndexedTurn[], needsCoupling: boolean): ToolPairLinks {
     const coupledTurns = new Map<number, Set<number>>();
     const callTurnsByCallId = new Map<string, number[]>();
     const resultTurnsByCallId = new Map<string, number[]>();
-    const openCalls = new Map<string, number[]>();
+    const openCalls = needsCoupling ? new Map<string, number | number[]>() : undefined;
 
     const link = (a: number, b: number): void => {
         if (a === b) return;
@@ -53,27 +52,49 @@ function buildToolPairLinks(turns: IndexedTurn[]): ToolPairLinks {
     for (const turn of turns) {
         if (turn.tool_results) {
             for (const tr of turn.tool_results) {
-                const resList = resultTurnsByCallId.get(tr.call_id) ?? [];
-                resList.push(turn.index);
-                resultTurnsByCallId.set(tr.call_id, resList);
+                let resList = resultTurnsByCallId.get(tr.call_id);
+                if (!resList) {
+                    resList = [turn.index];
+                    resultTurnsByCallId.set(tr.call_id, resList);
+                } else {
+                    resList.push(turn.index);
+                }
 
-                const queue = openCalls.get(tr.call_id);
-                const callTurnIdx = queue?.shift();
-                if (callTurnIdx !== undefined) {
-                    if (queue && queue.length === 0) openCalls.delete(tr.call_id);
-                    link(callTurnIdx, turn.index);
+                if (openCalls) {
+                    const pending = openCalls.get(tr.call_id);
+                    if (typeof pending === 'number') {
+                        openCalls.delete(tr.call_id);
+                        link(pending, turn.index);
+                    } else if (pending !== undefined) {
+                        const callTurnIdx = pending.shift();
+                        if (callTurnIdx !== undefined) {
+                            if (pending.length === 0) openCalls.delete(tr.call_id);
+                            link(callTurnIdx, turn.index);
+                        }
+                    }
                 }
             }
         }
         if (turn.tool_calls) {
             for (const tc of turn.tool_calls) {
-                const callList = callTurnsByCallId.get(tc.id) ?? [];
-                callList.push(turn.index);
-                callTurnsByCallId.set(tc.id, callList);
+                let callList = callTurnsByCallId.get(tc.id);
+                if (!callList) {
+                    callList = [turn.index];
+                    callTurnsByCallId.set(tc.id, callList);
+                } else {
+                    callList.push(turn.index);
+                }
 
-                const queue = openCalls.get(tc.id) ?? [];
-                queue.push(turn.index);
-                openCalls.set(tc.id, queue);
+                if (openCalls) {
+                    const pending = openCalls.get(tc.id);
+                    if (pending === undefined) {
+                        openCalls.set(tc.id, turn.index);
+                    } else if (typeof pending === 'number') {
+                        openCalls.set(tc.id, [pending, turn.index]);
+                    } else {
+                        pending.push(turn.index);
+                    }
+                }
             }
         }
     }
@@ -157,13 +178,11 @@ export function editConversation(
     }
 
     const adapter = getFormatAdapter(format);
-    const initialIndex = inspectConversation(conversation, {
-        format,
-        top_k_heaviest: 0,
-        preview_chars: 64,
-    });
-    const turns = initialIndex.turns;
-    enrichToolResultNames(turns);
+    const turns = adapter.parseTurns(container.items, 0);
+    let tokensBeforeTotal = 0;
+    for (const turn of turns) {
+        tokensBeforeTotal += turn.approx_tokens;
+    }
 
     const protectInitial = options.protect_initial_request ?? true;
     const protectedFromTurn = options.protected_from_turn;
@@ -185,7 +204,8 @@ export function editConversation(
         return false;
     };
 
-    const links = buildToolPairLinks(turns);
+    const hasSpanOp = ops.some((o) => o.op === 'drop_turns' || o.op === 'summarize_range');
+    const links = buildToolPairLinks(turns, hasSpanOp);
     const warnings: string[] = [];
     const applied: AppliedEditSummary[] = [];
 
@@ -342,8 +362,9 @@ export function editConversation(
         }
     }
 
-    // Clone items once — original conversation is untouched.
-    const clonedItems: UnknownRecord[] = deepClone(container.items);
+    // Copy-on-write item array — untouched items keep their references while every adapter
+    // clones only the specific items and nested blocks/arrays it modifies.
+    const clonedItems: UnknownRecord[] = container.items.slice();
 
     // Phase 1: replace_tool_result (in place, does not change indices).
     for (const op of replaceOps) {
@@ -352,7 +373,8 @@ export function editConversation(
             const tr = turns[idx].tool_results?.find((r) => r.call_id === op.call_id);
             return sum + (tr?.approx_tokens ?? 0);
         }, 0);
-        const replaced = adapter.replaceToolResult(clonedItems, op.call_id, op.replacement);
+        const rawRanges = collectRawRanges(turns, resTurns);
+        const replaced = adapter.replaceToolResult(clonedItems, op.call_id, op.replacement, rawRanges);
         if (!replaced) {
             throw new ConversationEditError(
                 'TOOL_CALL_NOT_FOUND',
@@ -376,7 +398,8 @@ export function editConversation(
             const tc = turns[idx].tool_calls?.find((c) => c.id === op.call_id);
             return sum + (tc?.approx_tokens ?? 0);
         }, 0);
-        const replaced = adapter.replaceToolInput(clonedItems, op.call_id, op.replacement);
+        const rawRanges = collectRawRanges(turns, callTurns);
+        const replaced = adapter.replaceToolInput(clonedItems, op.call_id, op.replacement, rawRanges);
         if (!replaced) {
             throw new ConversationEditError(
                 'TOOL_CALL_NOT_FOUND',
@@ -384,7 +407,7 @@ export function editConversation(
                 { call_id: op.call_id },
             );
         }
-        const afterTokens = estimateTokensFromChars(JSON.stringify({ _compacted_input: op.replacement }).length);
+        const afterTokens = estimateTokensFromChars(estimateSerializedChars({ _compacted_input: op.replacement }));
         applied.push({
             op: 'replace_tool_input',
             description: `Replaced tool input ${op.call_id}`,
@@ -400,16 +423,18 @@ export function editConversation(
         const affected: number[] = [];
         for (let t = op.from; t <= op.to; t++) {
             const [rawStart, rawEnd] = turns[t].raw_indices;
-            const beforeChars = clonedItems
-                .slice(rawStart, rawEnd + 1)
-                .reduce((sum, item) => sum + estimateSerializedChars(item), 0);
+            let beforeChars = 0;
+            for (let i = rawStart; i <= rawEnd; i++) {
+                beforeChars += estimateSerializedChars(clonedItems[i]);
+            }
             const removed = adapter.stripMedia(clonedItems, rawStart, rawEnd);
             if (removed > 0) {
                 totalRemoved += removed;
                 affected.push(t);
-                const afterChars = clonedItems
-                    .slice(rawStart, rawEnd + 1)
-                    .reduce((sum, item) => sum + estimateSerializedChars(item), 0);
+                let afterChars = 0;
+                for (let i = rawStart; i <= rawEnd; i++) {
+                    afterChars += estimateSerializedChars(clonedItems[i]);
+                }
                 tokensDelta += estimateTokensFromChars(afterChars) - estimateTokensFromChars(beforeChars);
             }
         }
@@ -421,98 +446,109 @@ export function editConversation(
         });
     }
 
-    // Track per-raw-index survival so Phase 3 & Phase 4 never shift each other's raw indices.
-    // `slots[i]` holds the replacement array of items for original raw index `i` (default `[clonedItems[i]]`).
-    const slots: UnknownRecord[][] = clonedItems.map((item) => [item]);
+    let finalItems: UnknownRecord[];
+    if (stripThinkingOps.length === 0 && sortedSpans.length === 0) {
+        finalItems = clonedItems;
+    } else {
+        // Track per-raw-index survival so Phase 3 & Phase 4 never shift each other's raw indices.
+        // `slots[i]` holds the replacement array of items for original raw index `i` (default `[clonedItems[i]]`).
+        const slots: UnknownRecord[][] = clonedItems.map((item) => [item]);
 
-    // Phase 3: strip_thinking (per turn so multi-item turns such as OpenAI Responses see their paired sibling items).
-    for (const op of stripThinkingOps) {
-        let totalRemoved = 0;
-        let tokensDelta = 0;
-        let skippedPairedThinkingTurns = 0;
-        const affected: number[] = [];
-        for (let t = op.from; t <= op.to; t++) {
-            const [rawStart, rawEnd] = turns[t].raw_indices;
-            const turnItems: UnknownRecord[] = [];
-            for (let rawIdx = rawStart; rawIdx <= rawEnd; rawIdx++) {
-                turnItems.push(...slots[rawIdx]);
-            }
-            if (turnItems.length === 0) continue;
-            const beforeChars = turnItems.reduce((sum, item) => sum + estimateSerializedChars(item), 0);
-            const res = adapter.stripThinking(turnItems, 0, turnItems.length - 1);
-            if (res.removed > 0) {
-                const afterChars = res.items.reduce((sum, item) => sum + estimateSerializedChars(item), 0);
-                slots[rawStart] = res.items;
-                for (let rawIdx = rawStart + 1; rawIdx <= rawEnd; rawIdx++) {
-                    slots[rawIdx] = [];
+        // Phase 3: strip_thinking (per turn so multi-item turns such as OpenAI Responses see their paired sibling items).
+        for (const op of stripThinkingOps) {
+            let totalRemoved = 0;
+            let tokensDelta = 0;
+            let skippedPairedThinkingTurns = 0;
+            const affected: number[] = [];
+            for (let t = op.from; t <= op.to; t++) {
+                const [rawStart, rawEnd] = turns[t].raw_indices;
+                const turnItems: UnknownRecord[] = [];
+                for (let rawIdx = rawStart; rawIdx <= rawEnd; rawIdx++) {
+                    turnItems.push(...slots[rawIdx]);
                 }
-                totalRemoved += res.removed;
-                affected.push(t);
-                tokensDelta += estimateTokensFromChars(afterChars) - estimateTokensFromChars(beforeChars);
-            } else if (format === 'openai-responses' && turns[t].has_thinking) {
-                skippedPairedThinkingTurns++;
+                if (turnItems.length === 0) continue;
+                let beforeChars = 0;
+                for (const item of turnItems) beforeChars += estimateSerializedChars(item);
+                const res = adapter.stripThinking(turnItems, 0, turnItems.length - 1);
+                if (res.removed > 0) {
+                    let afterChars = 0;
+                    for (const item of res.items) afterChars += estimateSerializedChars(item);
+                    slots[rawStart] = res.items;
+                    for (let rawIdx = rawStart + 1; rawIdx <= rawEnd; rawIdx++) {
+                        slots[rawIdx] = [];
+                    }
+                    totalRemoved += res.removed;
+                    affected.push(t);
+                    tokensDelta += estimateTokensFromChars(afterChars) - estimateTokensFromChars(beforeChars);
+                } else if (format === 'openai-responses' && turns[t].has_thinking) {
+                    skippedPairedThinkingTurns++;
+                }
+            }
+            if (skippedPairedThinkingTurns > 0) {
+                warnings.push(
+                    `Preserved OpenAI Responses reasoning items in ${skippedPairedThinkingTurns} turn${skippedPairedThinkingTurns === 1 ? '' : 's'} because they are paired with following output items; use drop_turns or summarize_range to remove whole turns.`,
+                );
+            }
+            applied.push({
+                op: 'strip_thinking',
+                description: `Stripped ${totalRemoved} thinking block${totalRemoved === 1 ? '' : 's'} across turns ${op.from}..${op.to}`,
+                affected_turns: affected,
+                approx_tokens_delta: tokensDelta,
+            });
+        }
+
+        // Phase 4: drop_turns / summarize_range (non-overlapping spans on original raw indices).
+        for (const span of sortedSpans) {
+            const rawStart = turns[span.from].raw_indices[0];
+            const rawEnd = turns[span.to].raw_indices[1];
+            for (let rawIdx = rawStart; rawIdx <= rawEnd; rawIdx++) {
+                slots[rawIdx] = [];
+            }
+            const affected: number[] = [];
+            for (let t = span.from; t <= span.to; t++) affected.push(t);
+
+            if (span.op === 'summarize_range') {
+                // Choose 'assistant' when sandwiched between two 'user' turns to keep strict alternation clean.
+                const preferredRole: 'user' | 'assistant' =
+                    adapter.requiresRoleAlternation &&
+                    neighbourRole(turns, span.from - 1, -1) === 'user' &&
+                    neighbourRole(turns, span.to + 1, 1) === 'user'
+                        ? 'assistant'
+                        : 'user';
+                const summaryItem = adapter.createSummaryItem(span.summary ?? '', preferredRole);
+                slots[rawStart] = [summaryItem];
+                const summaryTokens = Math.ceil((span.summary?.length ?? 0) / 4);
+                applied.push({
+                    op: 'summarize_range',
+                    description: `Summarized turns ${span.from}..${span.to}`,
+                    affected_turns: affected,
+                    approx_tokens_delta: summaryTokens - span.tokensBefore,
+                });
+            } else {
+                applied.push({
+                    op: 'drop_turns',
+                    description: `Dropped turns ${span.from}..${span.to}`,
+                    affected_turns: affected,
+                    approx_tokens_delta: -span.tokensBefore,
+                });
             }
         }
-        if (skippedPairedThinkingTurns > 0) {
-            warnings.push(
-                `Preserved OpenAI Responses reasoning items in ${skippedPairedThinkingTurns} turn${skippedPairedThinkingTurns === 1 ? '' : 's'} because they are paired with following output items; use drop_turns or summarize_range to remove whole turns.`,
-            );
-        }
-        applied.push({
-            op: 'strip_thinking',
-            description: `Stripped ${totalRemoved} thinking block${totalRemoved === 1 ? '' : 's'} across turns ${op.from}..${op.to}`,
-            affected_turns: affected,
-            approx_tokens_delta: tokensDelta,
-        });
+
+        finalItems = slots.flat();
     }
 
-    // Phase 4: drop_turns / summarize_range (non-overlapping spans on original raw indices).
-    for (const span of sortedSpans) {
-        const rawStart = turns[span.from].raw_indices[0];
-        const rawEnd = turns[span.to].raw_indices[1];
-        for (let rawIdx = rawStart; rawIdx <= rawEnd; rawIdx++) {
-            slots[rawIdx] = [];
-        }
-        const affected: number[] = [];
-        for (let t = span.from; t <= span.to; t++) affected.push(t);
-
-        if (span.op === 'summarize_range') {
-            // Choose 'assistant' when sandwiched between two 'user' turns to keep strict alternation clean.
-            const preferredRole: 'user' | 'assistant' =
-                adapter.requiresRoleAlternation &&
-                neighbourRole(turns, span.from - 1, -1) === 'user' &&
-                neighbourRole(turns, span.to + 1, 1) === 'user'
-                    ? 'assistant'
-                    : 'user';
-            const summaryItem = adapter.createSummaryItem(span.summary ?? '', preferredRole);
-            slots[rawStart] = [summaryItem];
-            const summaryTokens = Math.ceil((span.summary?.length ?? 0) / 4);
-            applied.push({
-                op: 'summarize_range',
-                description: `Summarized turns ${span.from}..${span.to}`,
-                affected_turns: affected,
-                approx_tokens_delta: summaryTokens - span.tokensBefore,
-            });
-        } else {
-            applied.push({
-                op: 'drop_turns',
-                description: `Dropped turns ${span.from}..${span.to}`,
-                affected_turns: affected,
-                approx_tokens_delta: -span.tokensBefore,
-            });
-        }
-    }
-
-    let finalItems = slots.flat();
     if (adapter.requiresRoleAlternation) {
         finalItems = adapter.repairAlternation(finalItems);
     }
 
     const updatedConversation = rebuildContainer(conversation, finalItems);
-    const validation = validateConversation(updatedConversation, {
+    const finalTurns = adapter.parseTurns(finalItems, 0);
+    const validation = validateParsedConversation(
         format,
-        allow_pending_tail_tool_calls: options.allow_pending_tail_tool_calls ?? true,
-    });
+        finalItems,
+        finalTurns,
+        options.allow_pending_tail_tool_calls ?? true,
+    );
     if (!validation.valid) {
         throw new ConversationEditError(
             'VALIDATION_FAILED',
@@ -521,23 +557,36 @@ export function editConversation(
         );
     }
 
-    const finalIndex = inspectConversation(updatedConversation, {
-        format,
-        top_k_heaviest: 0,
-        preview_chars: 16,
-    });
+    let tokensAfterTotal = 0;
+    for (const turn of finalTurns) {
+        tokensAfterTotal += turn.approx_tokens;
+    }
 
     return {
         conversation: updatedConversation,
         format,
-        turns_before: initialIndex.turn_count,
-        turns_after: finalIndex.turn_count,
-        tokens_before: initialIndex.approx_total_tokens,
-        tokens_after: finalIndex.approx_total_tokens,
-        approx_tokens_saved: Math.max(0, initialIndex.approx_total_tokens - finalIndex.approx_total_tokens),
+        turns_before: turns.length,
+        turns_after: finalTurns.length,
+        tokens_before: tokensBeforeTotal,
+        tokens_after: tokensAfterTotal,
+        approx_tokens_saved: Math.max(0, tokensBeforeTotal - tokensAfterTotal),
         applied,
         warnings,
     };
+}
+
+function collectRawRanges(turns: readonly IndexedTurn[], turnIndices: readonly number[]): RawIndexRange[] {
+    if (turnIndices.length === 1) {
+        return [turns[turnIndices[0]].raw_indices];
+    }
+    const ranges: RawIndexRange[] = [];
+    let lastTurnIdx = -1;
+    for (const idx of turnIndices) {
+        if (idx === lastTurnIdx) continue;
+        lastTurnIdx = idx;
+        ranges.push(turns[idx].raw_indices);
+    }
+    return ranges;
 }
 
 /** The role of the first non-system turn from `start` walking by `step`: system turns take no part in alternation. */

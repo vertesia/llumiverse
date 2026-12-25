@@ -1,6 +1,6 @@
 export { detectConversationFormat } from './detect.js';
 export { editConversation } from './edit.js';
-export { findInFlightTurnIndex, inspectConversation } from './inspect.js';
+export { findInFlightTurnIndex, findInFlightTurnIndexFromTurns, inspectConversation } from './inspect.js';
 export {
     type AppliedEditSummary,
     ConversationEditError,

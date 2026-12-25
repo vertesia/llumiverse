@@ -78,6 +78,7 @@ export function inspectConversation(
     let toolResultCount = 0;
     let mediaBlockCount = 0;
     let thinkingBlockCount = 0;
+    const collectHeaviest = topK > 0;
     const heavyCandidates: HeavyItemSummary[] = [];
 
     for (const turn of allTurns) {
@@ -86,6 +87,8 @@ export function inspectConversation(
         toolResultCount += turn.tool_results?.length ?? 0;
         mediaBlockCount += turn.media_count;
         if (turn.has_thinking) thinkingBlockCount++;
+
+        if (!collectHeaviest) continue;
 
         const hasToolResults = Boolean(turn.tool_results && turn.tool_results.length > 0);
         const hasToolCalls = Boolean(turn.tool_calls && turn.tool_calls.length > 0);
@@ -142,15 +145,19 @@ export function inspectConversation(
         }
     }
 
-    heavyCandidates.sort((a, b) => b.approx_tokens - a.approx_tokens || a.turn_index - b.turn_index);
-    const heaviestItems = topK > 0 ? heavyCandidates.slice(0, topK) : [];
+    let heaviestItems: HeavyItemSummary[] = [];
+    if (collectHeaviest) {
+        heavyCandidates.sort((a, b) => b.approx_tokens - a.approx_tokens || a.turn_index - b.turn_index);
+        heaviestItems = heavyCandidates.slice(0, topK);
+    }
 
     const from = options.from ?? 0;
     const to = options.to ?? allTurns.length - 1;
     const minTokens = options.min_tokens ?? 0;
-    const filteredTurns = allTurns.filter(
-        (turn) => turn.index >= from && turn.index <= to && turn.approx_tokens >= minTokens,
-    );
+    const filteredTurns =
+        from <= 0 && to >= allTurns.length - 1 && minTokens <= 0
+            ? allTurns
+            : allTurns.filter((turn) => turn.index >= from && turn.index <= to && turn.approx_tokens >= minTokens);
 
     return {
         format,
@@ -166,6 +173,56 @@ export function inspectConversation(
 }
 
 /**
+ * Find the earliest turn index containing an unanswered tool call from already-parsed turns.
+ * Returns `undefined` if every tool call has a matching tool result.
+ */
+export function findInFlightTurnIndexFromTurns(turns: readonly IndexedTurn[]): number | undefined {
+    // Track unanswered tool calls in order (handles both unique IDs and Gemini name-only pairing).
+    const pendingCounts = new Map<string, number | number[]>();
+    for (const turn of turns) {
+        if (turn.tool_calls) {
+            for (const tc of turn.tool_calls) {
+                const pending = pendingCounts.get(tc.id);
+                if (pending === undefined) {
+                    pendingCounts.set(tc.id, turn.index);
+                } else if (typeof pending === 'number') {
+                    pendingCounts.set(tc.id, [pending, turn.index]);
+                } else {
+                    pending.push(turn.index);
+                }
+            }
+        }
+        if (turn.tool_results) {
+            for (const tr of turn.tool_results) {
+                const pending = pendingCounts.get(tr.call_id);
+                if (typeof pending === 'number') {
+                    pendingCounts.delete(tr.call_id);
+                } else if (pending !== undefined && pending.length > 0) {
+                    pending.shift();
+                    if (pending.length === 0) pendingCounts.delete(tr.call_id);
+                }
+            }
+        }
+    }
+
+    let earliest: number | undefined;
+    for (const pending of pendingCounts.values()) {
+        if (typeof pending === 'number') {
+            if (earliest === undefined || pending < earliest) {
+                earliest = pending;
+            }
+            continue;
+        }
+        for (const turnIdx of pending) {
+            if (earliest === undefined || turnIdx < earliest) {
+                earliest = turnIdx;
+            }
+        }
+    }
+    return earliest;
+}
+
+/**
  * Find the earliest turn index containing an unanswered tool call (the currently in-flight turn).
  * Returns `undefined` if every tool call has a matching tool result.
  */
@@ -173,40 +230,11 @@ export function findInFlightTurnIndex(
     conversation: unknown,
     options: { format?: ConversationFormat; hint?: ConversationFormatHint } = {},
 ): number | undefined {
-    const index = inspectConversation(conversation, {
-        format: options.format,
-        hint: options.hint,
-        top_k_heaviest: 0,
-        preview_chars: 16,
-    });
-    // Track unanswered tool calls in order (handles both unique IDs and Gemini name-only pairing).
-    const pendingCounts = new Map<string, number[]>();
-    for (const turn of index.turns) {
-        if (turn.tool_calls) {
-            for (const tc of turn.tool_calls) {
-                const list = pendingCounts.get(tc.id) ?? [];
-                list.push(turn.index);
-                pendingCounts.set(tc.id, list);
-            }
-        }
-        if (turn.tool_results) {
-            for (const tr of turn.tool_results) {
-                const list = pendingCounts.get(tr.call_id);
-                if (list && list.length > 0) {
-                    list.shift();
-                    if (list.length === 0) pendingCounts.delete(tr.call_id);
-                }
-            }
-        }
+    const format = resolveFormatOrThrow(conversation, options.format, options.hint);
+    const container = extractContainer(conversation);
+    if (!container) {
+        throw new ConversationEditError('UNKNOWN_FORMAT', 'Conversation is not a supported container.');
     }
-
-    let earliest: number | undefined;
-    for (const turnIndices of pendingCounts.values()) {
-        for (const turnIdx of turnIndices) {
-            if (earliest === undefined || turnIdx < earliest) {
-                earliest = turnIdx;
-            }
-        }
-    }
-    return earliest;
+    const turns = getFormatAdapter(format).parseTurns(container.items, 0);
+    return findInFlightTurnIndexFromTurns(turns);
 }

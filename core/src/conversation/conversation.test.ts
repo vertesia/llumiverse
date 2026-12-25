@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
     ConversationEditError,
+    type ConversationEditOp,
+    type ConversationFormat,
     detectConversationFormat,
     editConversation,
     findInFlightTurnIndex,
+    findInFlightTurnIndexFromTurns,
     inspectConversation,
     validateConversation,
 } from './index.js';
@@ -974,5 +977,275 @@ describe('editConversation across all 5 native formats', () => {
             items.some((i) => i.type === 'reasoning' || i.type === 'function_call' || i.type === 'item_reference'),
         ).toBe(false);
         expect(validateConversation(res.conversation, { format: 'openai-responses' }).valid).toBe(true);
+    });
+});
+
+function deepFreeze<T>(value: T): T {
+    if (value && typeof value === 'object') {
+        Object.freeze(value);
+        for (const key of Object.keys(value as Record<string, unknown>)) {
+            deepFreeze((value as Record<string, unknown>)[key]);
+        }
+    }
+    return value;
+}
+
+function makeMultiTurnConversation(format: ConversationFormat, pairCount: number, payloadBytes: number): unknown {
+    const payload = 'X'.repeat(payloadBytes);
+    if (format === 'anthropic') {
+        const messages: Array<Record<string, unknown>> = [
+            { role: 'user', content: [{ type: 'text', text: 'Analyze dataset.' }] },
+        ];
+        for (let i = 0; i < pairCount; i++) {
+            messages.push({
+                role: 'assistant',
+                content: [
+                    { type: 'tool_use', id: `call_${i}`, name: 'fetch_doc', input: { id: `doc_${i}`, body: payload } },
+                ],
+            });
+            messages.push({
+                role: 'user',
+                content: [{ type: 'tool_result', tool_use_id: `call_${i}`, content: payload }],
+            });
+        }
+        messages.push({
+            role: 'assistant',
+            content: [{ type: 'tool_use', id: 'call_tail', name: 'edit_context_window', input: {} }],
+        });
+        return { system: [{ type: 'text', text: 'Analyst' }], messages, _llumiverse_meta: { turnNumber: pairCount } };
+    }
+    if (format === 'openai-chat') {
+        const messages: Array<Record<string, unknown>> = [{ role: 'user', content: 'Analyze dataset.' }];
+        for (let i = 0; i < pairCount; i++) {
+            messages.push({
+                role: 'assistant',
+                content: null,
+                tool_calls: [
+                    {
+                        id: `call_${i}`,
+                        type: 'function',
+                        function: { name: 'fetch_doc', arguments: JSON.stringify({ id: `doc_${i}`, body: payload }) },
+                    },
+                ],
+            });
+            messages.push({ role: 'tool', tool_call_id: `call_${i}`, name: 'fetch_doc', content: payload });
+        }
+        messages.push({
+            role: 'assistant',
+            content: null,
+            tool_calls: [
+                { id: 'call_tail', type: 'function', function: { name: 'edit_context_window', arguments: '{}' } },
+            ],
+        });
+        return { _is_openai_chat_completions: true, messages, _llumiverse_meta: { turnNumber: pairCount } };
+    }
+    if (format === 'openai-responses') {
+        const items: Array<Record<string, unknown>> = [{ type: 'message', role: 'user', content: 'Analyze dataset.' }];
+        for (let i = 0; i < pairCount; i++) {
+            items.push({
+                type: 'function_call',
+                id: `fc_${i}`,
+                call_id: `call_${i}`,
+                name: 'fetch_doc',
+                arguments: JSON.stringify({ id: `doc_${i}`, body: payload }),
+            });
+            items.push({ type: 'function_call_output', call_id: `call_${i}`, output: payload });
+        }
+        items.push({
+            type: 'function_call',
+            id: 'fc_tail',
+            call_id: 'call_tail',
+            name: 'edit_context_window',
+            arguments: '{}',
+        });
+        return { _arrayConversation: items, _llumiverse_meta: { turnNumber: pairCount } };
+    }
+    if (format === 'gemini') {
+        const items: Array<Record<string, unknown>> = [{ role: 'user', parts: [{ text: 'Analyze dataset.' }] }];
+        for (let i = 0; i < pairCount; i++) {
+            items.push({
+                role: 'model',
+                parts: [
+                    { functionCall: { id: `call_${i}`, name: 'fetch_doc', args: { id: `doc_${i}`, body: payload } } },
+                ],
+            });
+            items.push({
+                role: 'user',
+                parts: [{ functionResponse: { id: `call_${i}`, name: 'fetch_doc', response: { result: payload } } }],
+            });
+        }
+        items.push({
+            role: 'model',
+            parts: [{ functionCall: { id: 'call_tail', name: 'edit_context_window', args: {} } }],
+        });
+        return { _arrayConversation: items, _llumiverse_meta: { turnNumber: pairCount } };
+    }
+    const messages: Array<Record<string, unknown>> = [{ role: 'user', content: [{ text: 'Analyze dataset.' }] }];
+    for (let i = 0; i < pairCount; i++) {
+        messages.push({
+            role: 'assistant',
+            content: [
+                { toolUse: { toolUseId: `call_${i}`, name: 'fetch_doc', input: { id: `doc_${i}`, body: payload } } },
+            ],
+        });
+        messages.push({
+            role: 'user',
+            content: [{ toolResult: { toolUseId: `call_${i}`, content: [{ text: payload }] } }],
+        });
+    }
+    messages.push({
+        role: 'assistant',
+        content: [{ toolUse: { toolUseId: 'call_tail', name: 'edit_context_window', input: {} } }],
+    });
+    return { modelId: 'anthropic.claude-sonnet-4-5', messages, _llumiverse_meta: { turnNumber: pairCount } };
+}
+
+describe('copy-on-write immutability, multi-op parity, and large-scale conversations', () => {
+    it.each([
+        ['anthropic', makeAnthropicConversation(true), 'toolu_1'],
+        ['openai-chat', makeOpenAIChatConversation(), 'call_1'],
+        ['openai-responses', makeOpenAIResponsesConversation(), 'call_resp_1'],
+        ['gemini', makeGeminiConversation(), 'gcall_1'],
+        ['bedrock-converse', makeBedrockConverseConversation(), 'btool_1'],
+    ] as const)(
+        '%s: never mutates a deeply frozen input across replace_tool_result, replace_tool_input, strip_media, strip_thinking, and summarize_range',
+        (format, rawConv, callId) => {
+            const conv = deepFreeze(rawConv);
+            const inFlight = findInFlightTurnIndex(conv, { format });
+            const res = editConversation(
+                conv,
+                [
+                    { op: 'replace_tool_result', call_id: callId, replacement: 'Compact result.' },
+                    { op: 'replace_tool_input', call_id: callId, replacement: 'Compact input.' },
+                    { op: 'strip_media' },
+                    { op: 'strip_thinking' },
+                ],
+                { format, ...(inFlight !== undefined ? { protected_from_turn: inFlight } : {}) },
+            );
+            expect(validateConversation(res.conversation, { format }).valid).toBe(true);
+            expect(res.approx_tokens_saved).toBeGreaterThan(4_000);
+
+            // Also verify drop_turns + summarize_range + alternation repair on a deeply frozen input.
+            const dropTurn = format === 'openai-chat' ? 2 : 1;
+            const dropRes = editConversation(conv, [{ op: 'drop_turns', from: dropTurn, to: dropTurn }], {
+                format,
+                ...(inFlight !== undefined ? { protected_from_turn: inFlight } : {}),
+            });
+            expect(validateConversation(dropRes.conversation, { format }).valid).toBe(true);
+
+            const sumRes = editConversation(
+                conv,
+                [{ op: 'summarize_range', from: dropTurn, to: dropTurn, summary: 'Fetched quarterly report.' }],
+                { format, ...(inFlight !== undefined ? { protected_from_turn: inFlight } : {}) },
+            );
+            expect(validateConversation(sumRes.conversation, { format }).valid).toBe(true);
+        },
+    );
+
+    it.each(['anthropic', 'openai-chat', 'openai-responses', 'gemini', 'bedrock-converse'] as const)(
+        '%s: applies multi-op replace_tool_result + replace_tool_input + drop_turns cleanly on frozen input',
+        (format) => {
+            const conv = deepFreeze(makeMultiTurnConversation(format, 8, 2_000));
+            const index = inspectConversation(conv, { format });
+            const inFlight = findInFlightTurnIndexFromTurns(index.turns);
+            expect(inFlight).toBe(17);
+
+            const ops: ConversationEditOp[] = [
+                { op: 'replace_tool_result', call_id: 'call_0', replacement: 'Summary 0' },
+                { op: 'replace_tool_input', call_id: 'call_0', replacement: 'Input 0' },
+                { op: 'replace_tool_result', call_id: 'call_3', replacement: 'Summary 3' },
+                { op: 'replace_tool_input', call_id: 'call_5', replacement: 'Input 5' },
+                { op: 'drop_turns', from: 3, to: 4 },
+            ];
+            const res = editConversation(conv, ops, { format, protected_from_turn: inFlight });
+            expect(res.turns_before).toBe(18);
+            expect(res.turns_after).toBe(16);
+            expect(res.approx_tokens_saved).toBeGreaterThan(2_000);
+            expect(validateConversation(res.conversation, { format }).valid).toBe(true);
+
+            // Untouched items share references via copy-on-write while modified turns are cloned.
+            const beforeItems =
+                (conv as { messages?: unknown[]; _arrayConversation?: unknown[] }).messages ??
+                (conv as { _arrayConversation: unknown[] })._arrayConversation;
+            const afterItems =
+                (res.conversation as { messages?: unknown[]; _arrayConversation?: unknown[] }).messages ??
+                (res.conversation as { _arrayConversation: unknown[] })._arrayConversation;
+            // Initial user turn (index 0) and trailing in-flight turn (last) were not modified.
+            expect(afterItems[0]).toBe(beforeItems[0]);
+            expect(afterItems[afterItems.length - 1]).toBe(beforeItems[beforeItems.length - 1]);
+            // Modified turn (index 1, call_0) was cloned, not mutated in place.
+            expect(afterItems[1]).not.toBe(beforeItems[1]);
+        },
+    );
+
+    it('handles a 2,000-turn conversation with ~1,990 targeted replacement ops cleanly and accurately', () => {
+        const pairs = 1_000;
+        const conv = makeMultiTurnConversation('anthropic', pairs, 256);
+        const ops: ConversationEditOp[] = [];
+        for (let i = 0; i < pairs - 5; i++) {
+            ops.push({ op: 'replace_tool_result', call_id: `call_${i}`, replacement: `R${i}` });
+            ops.push({ op: 'replace_tool_input', call_id: `call_${i}`, replacement: `I${i}` });
+        }
+
+        const index = inspectConversation(conv, { format: 'anthropic', top_k_heaviest: 0, preview_chars: 0 });
+        expect(index.turn_count).toBe(2_002);
+        const inFlight = findInFlightTurnIndexFromTurns(index.turns);
+        expect(inFlight).toBe(2_001);
+
+        const res = editConversation(conv, ops, { format: 'anthropic', protected_from_turn: inFlight });
+        expect(res.turns_before).toBe(2_002);
+        expect(res.turns_after).toBe(2_002);
+        expect(res.applied).toHaveLength((pairs - 5) * 2);
+        expect(res.approx_tokens_saved).toBeGreaterThan(100_000);
+        expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
+    });
+
+    it('handles a 25 MB tool-result conversation (50 pairs x 500 KB) without mutating or cloning untouched payloads', () => {
+        const pairs = 50;
+        const payloadBytes = 500_000;
+        const payload = 'Z'.repeat(payloadBytes);
+        const messages: Array<Record<string, unknown>> = [
+            { role: 'user', content: [{ type: 'text', text: 'Analyze large files.' }] },
+        ];
+        for (let i = 0; i < pairs; i++) {
+            messages.push({
+                role: 'assistant',
+                content: [{ type: 'tool_use', id: `big_${i}`, name: 'read_file', input: { path: `f_${i}.txt` } }],
+            });
+            messages.push({
+                role: 'user',
+                content: [{ type: 'tool_result', tool_use_id: `big_${i}`, content: payload }],
+            });
+        }
+        messages.push({
+            role: 'assistant',
+            content: [{ type: 'tool_use', id: 'big_tail', name: 'edit_context_window', input: {} }],
+        });
+        const conv = { messages, _llumiverse_meta: { turnNumber: pairs } };
+
+        const index = inspectConversation(conv, { format: 'anthropic', top_k_heaviest: 5, preview_chars: 80 });
+        expect(index.turn_count).toBe(102);
+        expect(index.heaviest_items).toHaveLength(5);
+        expect(index.heaviest_items[0].chars).toBe(payloadBytes);
+        expect(index.heaviest_items[0].preview.length).toBe(80);
+
+        const inFlight = findInFlightTurnIndexFromTurns(index.turns);
+        expect(inFlight).toBe(101);
+
+        const ops: ConversationEditOp[] = [];
+        for (let i = 0; i < 40; i++) {
+            ops.push({ op: 'replace_tool_result', call_id: `big_${i}`, replacement: `Summary for file ${i}` });
+        }
+        const res = editConversation(conv, ops, { format: 'anthropic', protected_from_turn: inFlight });
+        expect(validateConversation(res.conversation, { format: 'anthropic' }).valid).toBe(true);
+        // 40 x 500,000 chars ~= 5,000,000 tokens saved
+        expect(res.approx_tokens_saved).toBeGreaterThan(4_900_000);
+
+        const afterMessages = (res.conversation as { messages: Array<Record<string, unknown>> }).messages;
+        // Untouched 500 KB turn (pair 45 -> message index 92) shares the exact original reference.
+        expect(afterMessages[92]).toBe(conv.messages[92]);
+        // Edited turn (pair 0 -> message index 2) was copy-on-write replaced; original still holds 500 KB payload.
+        expect(afterMessages[2]).not.toBe(conv.messages[2]);
+        expect((conv.messages[2].content as Array<{ content: string }>)[0].content.length).toBe(payloadBytes);
     });
 });
