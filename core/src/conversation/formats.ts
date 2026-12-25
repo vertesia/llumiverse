@@ -6,6 +6,7 @@ import {
     isRecord,
     MEDIA_REMOVED_PLACEHOLDER,
     makePreview,
+    makePreviewFromParts,
     nonEmptyString,
     SUMMARY_PREFIX,
     stringifyValue,
@@ -15,12 +16,24 @@ import {
 } from './helpers.js';
 import type { ConversationFormat, IndexedToolCall, IndexedToolResult, IndexedTurn, ValidationIssue } from './types.js';
 
+export type RawIndexRange = readonly [number, number];
+
 export interface FormatAdapter {
     readonly format: ConversationFormat;
     readonly requiresRoleAlternation: boolean;
     parseTurns(items: UnknownRecord[], previewChars: number): IndexedTurn[];
-    replaceToolResult(items: UnknownRecord[], callId: string, replacement: string): boolean;
-    replaceToolInput(items: UnknownRecord[], callId: string, replacement: string): boolean;
+    replaceToolResult(
+        items: UnknownRecord[],
+        callId: string,
+        replacement: string,
+        rawRanges?: readonly RawIndexRange[],
+    ): boolean;
+    replaceToolInput(
+        items: UnknownRecord[],
+        callId: string,
+        replacement: string,
+        rawRanges?: readonly RawIndexRange[],
+    ): boolean;
     stripMedia(items: UnknownRecord[], rawStart: number, rawEnd: number): number;
     stripThinking(
         items: UnknownRecord[],
@@ -32,9 +45,30 @@ export interface FormatAdapter {
     validateItems(items: UnknownRecord[]): ValidationIssue[];
 }
 
-function textOfContentBlocks(content: unknown): string {
-    if (typeof content === 'string') return content;
-    if (!Array.isArray(content)) return stringifyValue(content);
+function forEachTargetIndex(
+    itemsLength: number,
+    rawRanges: readonly RawIndexRange[] | undefined,
+    visit: (index: number) => void,
+): void {
+    if (!rawRanges) {
+        for (let i = 0; i < itemsLength; i++) {
+            visit(i);
+        }
+        return;
+    }
+    for (const [start, end] of rawRanges) {
+        const clampedStart = Math.max(start, 0);
+        const clampedEnd = Math.min(end, itemsLength - 1);
+        for (let i = clampedStart; i <= clampedEnd; i++) {
+            visit(i);
+        }
+    }
+}
+
+function previewOfContentBlocks(content: unknown, maxChars: number): string {
+    if (maxChars <= 0) return '';
+    if (typeof content === 'string') return makePreview(content, maxChars);
+    if (!Array.isArray(content)) return makePreview(stringifyValue(content), maxChars);
     const parts: string[] = [];
     for (const raw of content) {
         if (typeof raw === 'string') {
@@ -59,7 +93,7 @@ function textOfContentBlocks(content: unknown): string {
             parts.push('[video]');
         }
     }
-    return parts.join('\n');
+    return makePreviewFromParts(parts, maxChars);
 }
 
 function buildTurnPreview(
@@ -70,8 +104,9 @@ function buildTurnPreview(
     hasThinking: boolean,
     previewChars: number,
 ): string {
-    const joinedText = texts.filter((t) => t.trim().length > 0).join(' ');
-    if (joinedText) return makePreview(joinedText, previewChars);
+    if (previewChars <= 0) return '';
+    const textPreview = makePreviewFromParts(texts, previewChars);
+    if (textPreview) return textPreview;
     if (toolCalls.length > 0) {
         return makePreview(`[tool_call: ${toolCalls.map((tc) => tc.name).join(', ')}]`, previewChars);
     }
@@ -88,12 +123,19 @@ function buildTurnPreview(
 // 1. Anthropic Messages
 // ---------------------------------------------------------------------------
 
+function hasOnlyRecords(arr: unknown[]): arr is UnknownRecord[] {
+    for (let i = 0; i < arr.length; i++) {
+        if (!isRecord(arr[i])) return false;
+    }
+    return true;
+}
+
 function normalizeAnthropicContent(content: unknown): UnknownRecord[] {
     if (typeof content === 'string') {
         return content.length > 0 ? [{ type: 'text', text: content }] : [];
     }
     if (Array.isArray(content)) {
-        return content.filter(isRecord);
+        return hasOnlyRecords(content) ? content : content.filter(isRecord);
     }
     return [];
 }
@@ -152,7 +194,6 @@ const anthropicAdapter: FormatAdapter = {
                     } else if (raw.type === 'tool_result') {
                         const callId = nonEmptyString(raw.tool_use_id) ?? '';
                         const contentChars = estimateSerializedChars(raw.content);
-                        const text = textOfContentBlocks(raw.content);
                         if (Array.isArray(raw.content)) {
                             for (const inner of raw.content) {
                                 if (isRecord(inner) && (inner.type === 'image' || inner.type === 'document')) {
@@ -165,7 +206,7 @@ const anthropicAdapter: FormatAdapter = {
                             approx_tokens: estimateTokensFromChars(contentChars),
                             chars: contentChars,
                             ...(raw.is_error === true ? { is_error: true } : {}),
-                            preview: makePreview(text, previewChars),
+                            preview: previewOfContentBlocks(raw.content, previewChars),
                         });
                     } else if (raw.type === 'thinking' || raw.type === 'redacted_thinking') {
                         hasThinking = true;
@@ -191,31 +232,45 @@ const anthropicAdapter: FormatAdapter = {
         });
     },
 
-    replaceToolResult(items, callId, replacement) {
+    replaceToolResult(items, callId, replacement, rawRanges) {
         let replaced = false;
-        for (const item of items) {
-            if (!Array.isArray(item.content)) continue;
-            for (const raw of item.content) {
+        forEachTargetIndex(items.length, rawRanges, (i) => {
+            const item = items[i];
+            if (!Array.isArray(item.content)) return;
+            let nextContent: unknown[] | undefined;
+            for (let j = 0; j < item.content.length; j++) {
+                const raw = item.content[j];
                 if (isRecord(raw) && raw.type === 'tool_result' && raw.tool_use_id === callId) {
-                    raw.content = replacement;
+                    if (!nextContent) nextContent = item.content.slice();
+                    nextContent[j] = { ...raw, content: replacement };
                     replaced = true;
                 }
             }
-        }
+            if (nextContent) {
+                items[i] = { ...item, content: nextContent };
+            }
+        });
         return replaced;
     },
 
-    replaceToolInput(items, callId, replacement) {
+    replaceToolInput(items, callId, replacement, rawRanges) {
         let replaced = false;
-        for (const item of items) {
-            if (!Array.isArray(item.content)) continue;
-            for (const raw of item.content) {
+        forEachTargetIndex(items.length, rawRanges, (i) => {
+            const item = items[i];
+            if (!Array.isArray(item.content)) return;
+            let nextContent: unknown[] | undefined;
+            for (let j = 0; j < item.content.length; j++) {
+                const raw = item.content[j];
                 if (isRecord(raw) && raw.type === 'tool_use' && raw.id === callId) {
-                    raw.input = { _compacted_input: replacement };
+                    if (!nextContent) nextContent = item.content.slice();
+                    nextContent[j] = { ...raw, input: { _compacted_input: replacement } };
                     replaced = true;
                 }
             }
-        }
+            if (nextContent) {
+                items[i] = { ...item, content: nextContent };
+            }
+        });
         return replaced;
     },
 
@@ -226,7 +281,7 @@ const anthropicAdapter: FormatAdapter = {
             if (!Array.isArray(item.content)) continue;
             const result = stripAnthropicMediaInArray(item.content);
             if (result.removed > 0) {
-                item.content = result.blocks;
+                items[i] = { ...item, content: result.blocks };
                 removed += result.removed;
             }
         }
@@ -235,6 +290,7 @@ const anthropicAdapter: FormatAdapter = {
 
     stripThinking(items, rawStart, rawEnd) {
         let removed = 0;
+        let out = items;
         for (let i = rawStart; i <= rawEnd && i < items.length; i++) {
             const item = items[i];
             if (!Array.isArray(item.content)) continue;
@@ -249,10 +305,14 @@ const anthropicAdapter: FormatAdapter = {
             }
             if (itemRemoved > 0) {
                 removed += itemRemoved;
-                item.content = kept.length > 0 ? kept : [{ type: 'text', text: THINKING_OMITTED_PLACEHOLDER }];
+                if (out === items) out = items.slice();
+                out[i] = {
+                    ...item,
+                    content: kept.length > 0 ? kept : [{ type: 'text', text: THINKING_OMITTED_PLACEHOLDER }],
+                };
             }
         }
-        return { items, removed };
+        return { items: out, removed };
     },
 
     createSummaryItem(summary, preferredRole = 'user') {
@@ -272,29 +332,50 @@ const anthropicAdapter: FormatAdapter = {
         // messages stay separate: the driver reconciles opposing tool changes only across separate messages.
         const merged: UnknownRecord[] = [];
         let prevTurn: UnknownRecord | undefined;
+        let prevTurnIdx = -1;
         for (const item of items) {
-            const blocks = normalizeAnthropicContent(item.content);
-            if (blocks.length === 0) continue;
-            const next = { ...item, content: typeof item.content === 'string' ? item.content : blocks };
+            let next: UnknownRecord;
+            let blocks: UnknownRecord[] | undefined;
+            if (typeof item.content === 'string') {
+                if (item.content.length === 0) continue;
+                next = item;
+            } else if (Array.isArray(item.content)) {
+                if (item.content.length === 0) continue;
+                if (hasOnlyRecords(item.content)) {
+                    blocks = item.content;
+                    next = item;
+                } else {
+                    blocks = item.content.filter(isRecord);
+                    if (blocks.length === 0) continue;
+                    next = { ...item, content: blocks };
+                }
+            } else {
+                continue;
+            }
             if (item.role === 'system') {
                 merged.push(next);
                 continue;
             }
             if (prevTurn && prevTurn.role === item.role) {
-                const firstSystem = merged.indexOf(prevTurn) + 1;
+                const firstSystem = prevTurnIdx + 1;
                 if (item.role === 'user' || firstSystem === merged.length) {
-                    const content = [...normalizeAnthropicContent(prevTurn.content), ...blocks];
-                    prevTurn.content =
+                    const currentBlocks = blocks ?? normalizeAnthropicContent(item.content);
+                    const content = [...normalizeAnthropicContent(prevTurn.content), ...currentBlocks];
+                    const mergedContent =
                         item.role === 'user'
                             ? [
                                   ...content.filter((b) => b.type === 'tool_result'),
                                   ...content.filter((b) => b.type !== 'tool_result'),
                               ]
                             : content;
+                    const updatedPrev: UnknownRecord = { ...prevTurn, content: mergedContent };
+                    merged[prevTurnIdx] = updatedPrev;
+                    prevTurn = updatedPrev;
                     continue;
                 }
                 merged.splice(firstSystem, 0, { role: 'user', content: [{ type: 'text', text: 'Continue.' }] });
             }
+            prevTurnIdx = merged.length;
             merged.push(next);
             prevTurn = next;
         }
@@ -397,14 +478,13 @@ const openaiChatAdapter: FormatAdapter = {
                     const callId = nonEmptyString(toolMsg.tool_call_id ?? toolMsg.toolCallId) ?? '';
                     const name = nonEmptyString(toolMsg.name);
                     const contentChars = estimateSerializedChars(toolMsg.content);
-                    const text = textOfContentBlocks(toolMsg.content);
                     chars += estimateSerializedChars(toolMsg);
                     toolResults.push({
                         call_id: callId,
                         ...(name ? { name } : {}),
                         approx_tokens: estimateTokensFromChars(contentChars),
                         chars: contentChars,
-                        preview: makePreview(text, previewChars),
+                        preview: previewOfContentBlocks(toolMsg.content, previewChars),
                     });
                     i++;
                 }
@@ -476,37 +556,60 @@ const openaiChatAdapter: FormatAdapter = {
         return turns;
     },
 
-    replaceToolResult(items, callId, replacement) {
+    replaceToolResult(items, callId, replacement, rawRanges) {
         let replaced = false;
-        for (const item of items) {
+        forEachTargetIndex(items.length, rawRanges, (i) => {
+            const item = items[i];
             if (item.role === 'tool' && (item.tool_call_id === callId || item.toolCallId === callId)) {
-                item.content = replacement;
+                items[i] = { ...item, content: replacement };
                 replaced = true;
             }
-        }
+        });
         return replaced;
     },
 
-    replaceToolInput(items, callId, replacement) {
+    replaceToolInput(items, callId, replacement, rawRanges) {
         let replaced = false;
         const compacted = { _compacted_input: replacement };
-        for (const item of items) {
-            for (const list of [item.tool_calls, item.toolCalls]) {
-                if (!Array.isArray(list)) continue;
-                for (const rawCall of list) {
-                    if (!isRecord(rawCall) || rawCall.id !== callId) continue;
-                    if (isRecord(rawCall.function)) {
-                        rawCall.function.arguments =
-                            typeof rawCall.function.arguments === 'string' ? JSON.stringify(compacted) : compacted;
-                        replaced = true;
-                    } else if ('arguments' in rawCall) {
-                        rawCall.arguments =
-                            typeof rawCall.arguments === 'string' ? JSON.stringify(compacted) : compacted;
-                        replaced = true;
-                    }
+        let compactedJson: string | undefined;
+        const getCompactedJson = (): string => {
+            if (compactedJson === undefined) {
+                compactedJson = JSON.stringify(compacted);
+            }
+            return compactedJson;
+        };
+        const updateList = (list: unknown): unknown[] | undefined => {
+            if (!Array.isArray(list)) return undefined;
+            let nextList: unknown[] | undefined;
+            for (let j = 0; j < list.length; j++) {
+                const rawCall = list[j];
+                if (!isRecord(rawCall) || rawCall.id !== callId) continue;
+                if (isRecord(rawCall.function)) {
+                    const args = typeof rawCall.function.arguments === 'string' ? getCompactedJson() : compacted;
+                    if (!nextList) nextList = list.slice();
+                    nextList[j] = { ...rawCall, function: { ...rawCall.function, arguments: args } };
+                    replaced = true;
+                } else if ('arguments' in rawCall) {
+                    const args = typeof rawCall.arguments === 'string' ? getCompactedJson() : compacted;
+                    if (!nextList) nextList = list.slice();
+                    nextList[j] = { ...rawCall, arguments: args };
+                    replaced = true;
                 }
             }
-        }
+            return nextList;
+        };
+        forEachTargetIndex(items.length, rawRanges, (i) => {
+            const item = items[i];
+            const nextToolCalls = updateList(item.tool_calls);
+            const nextCamelToolCalls = updateList(item.toolCalls);
+            if (nextToolCalls || nextCamelToolCalls) {
+                items[i] = {
+                    ...item,
+                    ...(nextToolCalls ? { tool_calls: nextToolCalls } : {}),
+                    ...(nextCamelToolCalls ? { toolCalls: nextCamelToolCalls } : {}),
+                };
+            }
+        });
         return replaced;
     },
 
@@ -529,7 +632,7 @@ const openaiChatAdapter: FormatAdapter = {
                 return raw;
             });
             if (itemRemoved > 0) {
-                item.content = next;
+                items[i] = { ...item, content: next };
                 removed += itemRemoved;
             }
         }
@@ -538,18 +641,26 @@ const openaiChatAdapter: FormatAdapter = {
 
     stripThinking(items, rawStart, rawEnd) {
         let removed = 0;
+        let out = items;
         for (let i = rawStart; i <= rawEnd && i < items.length; i++) {
             const item = items[i];
-            if ('reasoning_content' in item && item.reasoning_content !== undefined) {
-                delete item.reasoning_content;
-                removed++;
-            }
-            if ('reasoning' in item && item.reasoning !== undefined) {
-                delete item.reasoning;
-                removed++;
+            const hasReasoningContent = 'reasoning_content' in item && item.reasoning_content !== undefined;
+            const hasReasoning = 'reasoning' in item && item.reasoning !== undefined;
+            if (hasReasoningContent || hasReasoning) {
+                const nextItem: UnknownRecord = { ...item };
+                if (hasReasoningContent) {
+                    delete nextItem.reasoning_content;
+                    removed++;
+                }
+                if (hasReasoning) {
+                    delete nextItem.reasoning;
+                    removed++;
+                }
+                if (out === items) out = items.slice();
+                out[i] = nextItem;
             }
         }
-        return { items, removed };
+        return { items: out, removed };
     },
 
     createSummaryItem(summary, preferredRole = 'user') {
@@ -632,7 +743,6 @@ const openaiResponsesAdapter: FormatAdapter = {
                     const out = items[i];
                     const callId = nonEmptyString(out.call_id) ?? '';
                     const outputChars = estimateSerializedChars(out.output);
-                    const text = textOfContentBlocks(out.output);
                     if (Array.isArray(out.output)) {
                         for (const part of out.output) {
                             if (isRecord(part) && (part.type === 'input_image' || part.type === 'input_file')) {
@@ -645,7 +755,7 @@ const openaiResponsesAdapter: FormatAdapter = {
                         call_id: callId,
                         approx_tokens: estimateTokensFromChars(outputChars),
                         chars: outputChars,
-                        preview: makePreview(text, previewChars),
+                        preview: previewOfContentBlocks(out.output, previewChars),
                     });
                     i++;
                 }
@@ -680,8 +790,10 @@ const openaiResponsesAdapter: FormatAdapter = {
                         const argChars = estimateSerializedChars(cur.arguments);
                         toolCalls.push({ id, name, approx_tokens: estimateTokensFromChars(argChars) });
                     } else if (cur.role === 'assistant') {
-                        const text = textOfContentBlocks(cur.content);
-                        if (text) texts.push(text);
+                        if (previewChars > 0) {
+                            const text = previewOfContentBlocks(cur.content, previewChars);
+                            if (text) texts.push(text);
+                        }
                     }
                     i++;
                 }
@@ -733,26 +845,28 @@ const openaiResponsesAdapter: FormatAdapter = {
         return turns;
     },
 
-    replaceToolResult(items, callId, replacement) {
+    replaceToolResult(items, callId, replacement, rawRanges) {
         let replaced = false;
-        for (const item of items) {
+        forEachTargetIndex(items.length, rawRanges, (i) => {
+            const item = items[i];
             if (item.type === 'function_call_output' && item.call_id === callId) {
-                item.output = replacement;
+                items[i] = { ...item, output: replacement };
                 replaced = true;
             }
-        }
+        });
         return replaced;
     },
 
-    replaceToolInput(items, callId, replacement) {
+    replaceToolInput(items, callId, replacement, rawRanges) {
         let replaced = false;
         const compacted = JSON.stringify({ _compacted_input: replacement });
-        for (const item of items) {
+        forEachTargetIndex(items.length, rawRanges, (i) => {
+            const item = items[i];
             if (item.type === 'function_call' && (item.call_id === callId || (!item.call_id && item.id === callId))) {
-                item.arguments = compacted;
+                items[i] = { ...item, arguments: compacted };
                 replaced = true;
             }
-        }
+        });
         return replaced;
     },
 
@@ -779,13 +893,13 @@ const openaiResponsesAdapter: FormatAdapter = {
             if (Array.isArray(item.content)) {
                 const res = replaceBlocks(item.content);
                 if (res.count > 0) {
-                    item.content = res.blocks;
+                    items[i] = { ...item, content: res.blocks };
                     removed += res.count;
                 }
             } else if (item.type === 'function_call_output' && Array.isArray(item.output)) {
                 const res = replaceBlocks(item.output);
                 if (res.count > 0) {
-                    item.output = res.blocks;
+                    items[i] = { ...item, output: res.blocks };
                     removed += res.count;
                 }
             }
@@ -903,7 +1017,6 @@ const geminiAdapter: FormatAdapter = {
                         const callId = nonEmptyString(fr.id) ?? name ?? '';
                         const body = isRecord(fr.response) ? fr.response : undefined;
                         const respChars = estimateSerializedChars(fr.response);
-                        const text = stringifyValue(body?.output ?? body?.result ?? body?.content ?? fr.response);
                         if (Array.isArray(fr.parts)) {
                             for (const inner of fr.parts) {
                                 if (isRecord(inner) && (isRecord(inner.inlineData) || isRecord(inner.fileData))) {
@@ -917,7 +1030,13 @@ const geminiAdapter: FormatAdapter = {
                             approx_tokens: estimateTokensFromChars(respChars),
                             chars: respChars,
                             ...(body && body.error !== undefined ? { is_error: true } : {}),
-                            preview: makePreview(text, previewChars),
+                            preview:
+                                previewChars > 0
+                                    ? makePreview(
+                                          stringifyValue(body?.output ?? body?.result ?? body?.content ?? fr.response),
+                                          previewChars,
+                                      )
+                                    : '',
                         });
                     }
                     if (isRecord(rawPart.inlineData) || isRecord(rawPart.fileData)) {
@@ -942,38 +1061,56 @@ const geminiAdapter: FormatAdapter = {
         });
     },
 
-    replaceToolResult(items, callId, replacement) {
+    replaceToolResult(items, callId, replacement, rawRanges) {
         let replaced = false;
-        for (const item of items) {
-            if (!Array.isArray(item.parts)) continue;
-            for (const rawPart of item.parts) {
+        forEachTargetIndex(items.length, rawRanges, (i) => {
+            const item = items[i];
+            if (!Array.isArray(item.parts)) return;
+            let nextParts: unknown[] | undefined;
+            for (let j = 0; j < item.parts.length; j++) {
+                const rawPart = item.parts[j];
                 if (!isRecord(rawPart) || !isRecord(rawPart.functionResponse)) continue;
                 const fr = rawPart.functionResponse;
                 const matches = fr.id === callId || (!fr.id && fr.name === callId);
                 if (matches) {
-                    fr.response = { result: replacement };
-                    if ('parts' in fr) delete fr.parts;
+                    const nextFr: UnknownRecord = { ...fr, response: { result: replacement } };
+                    if ('parts' in nextFr) delete nextFr.parts;
+                    if (!nextParts) nextParts = item.parts.slice();
+                    nextParts[j] = { ...rawPart, functionResponse: nextFr };
                     replaced = true;
                 }
             }
-        }
+            if (nextParts) {
+                items[i] = { ...item, parts: nextParts };
+            }
+        });
         return replaced;
     },
 
-    replaceToolInput(items, callId, replacement) {
+    replaceToolInput(items, callId, replacement, rawRanges) {
         let replaced = false;
-        for (const item of items) {
-            if (!Array.isArray(item.parts)) continue;
-            for (const rawPart of item.parts) {
+        forEachTargetIndex(items.length, rawRanges, (i) => {
+            const item = items[i];
+            if (!Array.isArray(item.parts)) return;
+            let nextParts: unknown[] | undefined;
+            for (let j = 0; j < item.parts.length; j++) {
+                const rawPart = item.parts[j];
                 if (!isRecord(rawPart) || !isRecord(rawPart.functionCall)) continue;
                 const fc = rawPart.functionCall;
                 const matches = fc.id === callId || (!fc.id && fc.name === callId);
                 if (matches) {
-                    fc.args = { _compacted_input: replacement };
+                    if (!nextParts) nextParts = item.parts.slice();
+                    nextParts[j] = {
+                        ...rawPart,
+                        functionCall: { ...fc, args: { _compacted_input: replacement } },
+                    };
                     replaced = true;
                 }
             }
-        }
+            if (nextParts) {
+                items[i] = { ...item, parts: nextParts };
+            }
+        });
         return replaced;
     },
 
@@ -1013,7 +1150,7 @@ const geminiAdapter: FormatAdapter = {
                 return rawPart;
             });
             if (itemRemoved > 0) {
-                item.parts = nextParts;
+                items[i] = { ...item, parts: nextParts };
                 removed += itemRemoved;
             }
         }
@@ -1022,6 +1159,7 @@ const geminiAdapter: FormatAdapter = {
 
     stripThinking(items, rawStart, rawEnd) {
         let removed = 0;
+        let out = items;
         for (let i = rawStart; i <= rawEnd && i < items.length; i++) {
             const item = items[i];
             if (!Array.isArray(item.parts)) continue;
@@ -1036,10 +1174,11 @@ const geminiAdapter: FormatAdapter = {
             });
             if (itemRemoved > 0) {
                 removed += itemRemoved;
-                item.parts = kept.length > 0 ? kept : [{ text: THINKING_OMITTED_PLACEHOLDER }];
+                if (out === items) out = items.slice();
+                out[i] = { ...item, parts: kept.length > 0 ? kept : [{ text: THINKING_OMITTED_PLACEHOLDER }] };
             }
         }
-        return { items, removed };
+        return { items: out, removed };
     },
 
     createSummaryItem(summary, preferredRole = 'user') {
@@ -1056,9 +1195,9 @@ const geminiAdapter: FormatAdapter = {
             if (parts.length === 0) continue;
             const prev = merged[merged.length - 1];
             if (prev && prev.role === item.role && Array.isArray(prev.parts)) {
-                prev.parts = [...prev.parts, ...parts];
+                merged[merged.length - 1] = { ...prev, parts: [...prev.parts, ...parts] };
             } else {
-                merged.push({ ...item, parts: [...parts] });
+                merged.push(item);
             }
         }
         return merged;
@@ -1162,7 +1301,6 @@ const bedrockConverseAdapter: FormatAdapter = {
                         const tr = raw.toolResult;
                         const callId = nonEmptyString(tr.toolUseId) ?? '';
                         const contentChars = estimateSerializedChars(tr.content);
-                        const text = textOfContentBlocks(tr.content);
                         if (Array.isArray(tr.content)) {
                             for (const inner of tr.content) {
                                 if (
@@ -1178,7 +1316,7 @@ const bedrockConverseAdapter: FormatAdapter = {
                             approx_tokens: estimateTokensFromChars(contentChars),
                             chars: contentChars,
                             ...(tr.status === 'error' ? { is_error: true } : {}),
-                            preview: makePreview(text, previewChars),
+                            preview: previewOfContentBlocks(tr.content, previewChars),
                         });
                     } else if (isRecord(raw.reasoningContent)) {
                         hasThinking = true;
@@ -1204,31 +1342,51 @@ const bedrockConverseAdapter: FormatAdapter = {
         });
     },
 
-    replaceToolResult(items, callId, replacement) {
+    replaceToolResult(items, callId, replacement, rawRanges) {
         let replaced = false;
-        for (const item of items) {
-            if (!Array.isArray(item.content)) continue;
-            for (const raw of item.content) {
+        forEachTargetIndex(items.length, rawRanges, (i) => {
+            const item = items[i];
+            if (!Array.isArray(item.content)) return;
+            let nextContent: unknown[] | undefined;
+            for (let j = 0; j < item.content.length; j++) {
+                const raw = item.content[j];
                 if (isRecord(raw) && isRecord(raw.toolResult) && raw.toolResult.toolUseId === callId) {
-                    raw.toolResult.content = [{ text: replacement }];
+                    if (!nextContent) nextContent = item.content.slice();
+                    nextContent[j] = {
+                        ...raw,
+                        toolResult: { ...raw.toolResult, content: [{ text: replacement }] },
+                    };
                     replaced = true;
                 }
             }
-        }
+            if (nextContent) {
+                items[i] = { ...item, content: nextContent };
+            }
+        });
         return replaced;
     },
 
-    replaceToolInput(items, callId, replacement) {
+    replaceToolInput(items, callId, replacement, rawRanges) {
         let replaced = false;
-        for (const item of items) {
-            if (!Array.isArray(item.content)) continue;
-            for (const raw of item.content) {
+        forEachTargetIndex(items.length, rawRanges, (i) => {
+            const item = items[i];
+            if (!Array.isArray(item.content)) return;
+            let nextContent: unknown[] | undefined;
+            for (let j = 0; j < item.content.length; j++) {
+                const raw = item.content[j];
                 if (isRecord(raw) && isRecord(raw.toolUse) && raw.toolUse.toolUseId === callId) {
-                    raw.toolUse.input = { _compacted_input: replacement };
+                    if (!nextContent) nextContent = item.content.slice();
+                    nextContent[j] = {
+                        ...raw,
+                        toolUse: { ...raw.toolUse, input: { _compacted_input: replacement } },
+                    };
                     replaced = true;
                 }
             }
-        }
+            if (nextContent) {
+                items[i] = { ...item, content: nextContent };
+            }
+        });
         return replaced;
     },
 
@@ -1239,7 +1397,7 @@ const bedrockConverseAdapter: FormatAdapter = {
             if (!Array.isArray(item.content)) continue;
             const res = stripBedrockMediaBlocks(item.content);
             if (res.removed > 0) {
-                item.content = res.blocks;
+                items[i] = { ...item, content: res.blocks };
                 removed += res.removed;
             }
         }
@@ -1248,6 +1406,7 @@ const bedrockConverseAdapter: FormatAdapter = {
 
     stripThinking(items, rawStart, rawEnd) {
         let removed = 0;
+        let out = items;
         for (let i = rawStart; i <= rawEnd && i < items.length; i++) {
             const item = items[i];
             if (!Array.isArray(item.content)) continue;
@@ -1261,10 +1420,14 @@ const bedrockConverseAdapter: FormatAdapter = {
             });
             if (itemRemoved > 0) {
                 removed += itemRemoved;
-                item.content = hasRealBedrockContent(kept) ? kept : [{ text: THINKING_OMITTED_PLACEHOLDER }];
+                if (out === items) out = items.slice();
+                out[i] = {
+                    ...item,
+                    content: hasRealBedrockContent(kept) ? kept : [{ text: THINKING_OMITTED_PLACEHOLDER }],
+                };
             }
         }
-        return { items, removed };
+        return { items: out, removed };
     },
 
     createSummaryItem(summary, preferredRole = 'user') {
@@ -1281,9 +1444,9 @@ const bedrockConverseAdapter: FormatAdapter = {
             if (!hasRealBedrockContent(blocks)) continue;
             const prev = merged[merged.length - 1];
             if (prev && prev.role === item.role && Array.isArray(prev.content)) {
-                prev.content = [...prev.content, ...blocks];
+                merged[merged.length - 1] = { ...prev, content: [...prev.content, ...blocks] };
             } else {
-                merged.push({ ...item, content: [...blocks] });
+                merged.push(item);
             }
         }
         return merged;
