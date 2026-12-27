@@ -29,6 +29,16 @@ describe('embedding batch adapter', () => {
             location: 'global',
             maxRows: 1_000_000,
         });
+        expect(adapter.capability('gemini-embedding-2', 'text', 'eu')).toMatchObject({
+            inputFormat: 'gemini',
+            location: 'eu',
+            maxRows: 1_000_000,
+        });
+        expect(adapter.capability('gemini-embedding-2', 'text', 'us')).toMatchObject({
+            inputFormat: 'gemini',
+            location: 'us',
+            maxRows: 1_000_000,
+        });
         expect(adapter.capability('text-embedding-004', 'text', 'us-central1')).toMatchObject({
             inputFormat: 'legacy',
             location: 'us-central1',

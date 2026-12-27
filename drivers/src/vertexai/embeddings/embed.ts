@@ -12,7 +12,7 @@ import {
     type TextEmbeddingInput,
 } from '@llumiverse/core';
 import type { VertexAIDriver } from '../index.js';
-import { getVertexEmbeddingBatchCapability } from './batch.js';
+import { getVertexEmbeddingBatchCapability, resolveVertexSyncEmbeddingLocation } from './batch.js';
 import { generateLegacyMultimodalEmbeddings } from './embed-legacy-multimodal.js';
 import { toGoogleTaskType, vertexEmbeddingInputToContent } from './format.js';
 
@@ -79,7 +79,7 @@ export async function generateVertexAiEmbeddings(
     const imageCapability = getVertexEmbeddingBatchCapability(model, 'image');
     const profile = textCapability ?? imageCapability;
     const viaPrefix = profile?.taskEncoding === 'prefix';
-    const region = profile?.location === 'global' ? 'global' : undefined;
+    const region = profile ? resolveVertexSyncEmbeddingLocation(profile, driver.options.region) : undefined;
     const disableGrouping = profile?.maxSynchronousInputs === 1;
 
     const groups = new Map<string, { index: number; input: EmbeddingInput }[]>();
