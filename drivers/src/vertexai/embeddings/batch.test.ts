@@ -1,6 +1,6 @@
 import { URLDataSource } from '@llumiverse/core';
 import { describe, expect, it, vi } from 'vitest';
-import type { VertexAIDriver } from '../index.js';
+import { getVertexApiHost, type VertexAIDriver } from '../index.js';
 import {
     cancelVertexEmbeddingBatch,
     createVertexEmbeddingBatch,
@@ -276,5 +276,33 @@ describe('Vertex embedding batch rows', () => {
                 input: { type: 'text', text: 'hello' },
             }),
         ).rejects.toThrow('uses gemini batch rows');
+    });
+
+    it('uses EU and US multi-region hosts and preserves eu/us location on batch clients', async () => {
+        expect(getVertexApiHost('global')).toBe('aiplatform.googleapis.com');
+        expect(getVertexApiHost('us')).toBe('aiplatform.us.rep.googleapis.com');
+        expect(getVertexApiHost('eu')).toBe('aiplatform.eu.rep.googleapis.com');
+        expect(getVertexApiHost('europe-west4')).toBe('europe-west4-aiplatform.googleapis.com');
+
+        const batches = {
+            list: vi.fn().mockResolvedValue({ async *[Symbol.asyncIterator]() {} }),
+            create: vi.fn().mockResolvedValue({
+                name: 'projects/p/locations/eu/batchPredictionJobs/1',
+                state: 'JOB_STATE_PENDING',
+                model: 'gemini-embedding-2',
+            }),
+        };
+        const getGoogleGenAIClient = vi.fn(() => ({ batches }));
+        const euDriver = { options: { region: 'eu' }, getGoogleGenAIClient } as unknown as VertexAIDriver;
+
+        await createVertexEmbeddingBatch(euDriver, {
+            model: 'gemini-embedding-2',
+            modality: 'text',
+            displayName: 'eu-job',
+            inputUri: 'gs://eu-bucket/input.jsonl',
+            outputUri: 'gs://eu-bucket/output/',
+        });
+
+        expect(getGoogleGenAIClient).toHaveBeenCalledWith('eu');
     });
 });

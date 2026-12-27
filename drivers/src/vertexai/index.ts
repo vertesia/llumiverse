@@ -1262,6 +1262,7 @@ const API_BASE_PATH = 'aiplatform.googleapis.com';
 export function getVertexApiHost(region: string): string {
     if (region === 'global') return API_BASE_PATH;
     if (region === 'us') return 'aiplatform.us.rep.googleapis.com';
+    if (region === 'eu') return 'aiplatform.eu.rep.googleapis.com';
     return `${region}-${API_BASE_PATH}`;
 }
 
@@ -1281,7 +1282,7 @@ export function createFetchClient({
     fetchImpl?: FETCH_FN;
 }): FetchClient {
     // For the "global" region, use aiplatform.googleapis.com without any prefix.
-    // The US multi-region uses the dedicated aiplatform.us.rep.googleapis.com hostname.
+    // The US and EU multi-regions use the dedicated aiplatform.{us,eu}.rep.googleapis.com hostnames.
     // Regional endpoints use ${region}-aiplatform.googleapis.com (e.g., us-central1-aiplatform.googleapis.com).
     const vertexBaseEndpoint = apiEndpoint ?? getVertexApiHost(endpointRegion ?? region);
     return new FetchClient(

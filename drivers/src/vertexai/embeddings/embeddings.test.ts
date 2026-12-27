@@ -272,20 +272,30 @@ describe('generateVertexAiEmbeddings — gemini-embedding-2 prefix model', () =>
         expect(text).toBe('title: none | text: content');
     });
 
-    it("uses 'global' region client for gemini-embedding-2", async () => {
-        const driver = new VertexAIDriver({ project: 'test-project', region: 'us-central1' });
-        const mockEmbedContent = vi.fn().mockResolvedValue({ embeddings: [{ values: FAKE_VECTOR }] });
-        const getClientSpy = vi
-            .spyOn(driver, 'getGoogleGenAIClient')
-            .mockReturnValue({ models: { embedContent: mockEmbedContent } } as never);
+    it.each([
+        ['eu', 'eu'],
+        ['europe-west4', 'eu'],
+        ['us', 'us'],
+        ['us-central1', 'us'],
+        ['global', 'global'],
+        ['asia-northeast1', 'global'],
+    ])(
+        "routes gemini-embedding-2 from driver region '%s' to Vertex location '%s'",
+        async (driverRegion, expectedLocation) => {
+            const driver = new VertexAIDriver({ project: 'test-project', region: driverRegion });
+            const mockEmbedContent = vi.fn().mockResolvedValue({ embeddings: [{ values: FAKE_VECTOR }] });
+            const getClientSpy = vi
+                .spyOn(driver, 'getGoogleGenAIClient')
+                .mockReturnValue({ models: { embedContent: mockEmbedContent } } as never);
 
-        await generateVertexAiEmbeddings(driver, {
-            inputs: [{ type: 'text', text: 'x' }],
-            model: 'gemini-embedding-2',
-        });
+            await generateVertexAiEmbeddings(driver, {
+                inputs: [{ type: 'text', text: 'x' }],
+                model: 'gemini-embedding-2',
+            });
 
-        expect(getClientSpy).toHaveBeenCalledWith('global');
-    });
+            expect(getClientSpy).toHaveBeenCalledWith(expectedLocation);
+        },
+    );
 });
 
 // =================== Legacy multimodal (embed-legacy-multimodal.ts) ===================

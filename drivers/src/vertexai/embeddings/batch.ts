@@ -128,6 +128,40 @@ export function getVertexEmbeddingBatchCapability(
     return capability?.modalities.includes(modality) ? capability : undefined;
 }
 
+/**
+ * Resolve the Vertex AI location for a synchronous embedding call.
+ *
+ * Models marked `location: 'global'` (such as `gemini-embedding-2`) are served only at multi-region
+ * endpoints (`global`, `us`, `eu`) and return 404 on single regions like `us-central1` or `europe-west4`.
+ * Mapping regional drivers (`europe-*` -> `eu`, `us-*` -> `us`) keeps data inside the configured
+ * jurisdiction instead of routing to `global`.
+ */
+export function resolveVertexSyncEmbeddingLocation(
+    capability: Pick<VertexEmbeddingBatchCapability, 'location'>,
+    driverRegion: string | undefined,
+): string | undefined {
+    if (capability.location !== 'global') return undefined;
+    const normalized = driverRegion?.trim().toLowerCase();
+    if (normalized === 'eu' || normalized?.startsWith('europe-')) return 'eu';
+    if (normalized === 'us' || normalized?.startsWith('us-')) return 'us';
+    return 'global';
+}
+
+/**
+ * Resolve the Vertex AI location for an embedding batch job.
+ * Preserves explicit multi-region endpoints (`eu`, `us`) while falling back to `global` for
+ * single-region environments so single-region GCS buckets remain compatible with `global` jobs.
+ */
+export function resolveVertexBatchEmbeddingLocation(
+    capability: Pick<VertexEmbeddingBatchCapability, 'location'>,
+    driverRegion: string | undefined,
+): string | undefined {
+    if (capability.location !== 'global') return driverRegion;
+    const normalized = driverRegion?.trim().toLowerCase();
+    if (normalized === 'eu' || normalized === 'us') return normalized;
+    return 'global';
+}
+
 export interface FormatVertexEmbeddingBatchRowOptions {
     key: string;
     model: string;
@@ -249,7 +283,8 @@ function assertExpectedModel(job: VertexEmbeddingBatchJob, expectedModel: string
 }
 
 function batchClient(driver: VertexAIDriver, capability: VertexEmbeddingBatchCapability) {
-    return driver.getGoogleGenAIClient(capability.location === 'global' ? 'global' : undefined);
+    if (capability.location !== 'global') return driver.getGoogleGenAIClient();
+    return driver.getGoogleGenAIClient(resolveVertexBatchEmbeddingLocation(capability, driver.options?.region));
 }
 
 export async function createVertexEmbeddingBatch(

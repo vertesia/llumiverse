@@ -8,6 +8,7 @@ import {
     getVertexEmbeddingBatch,
     getVertexEmbeddingBatchCapability,
     parseVertexEmbeddingBatchResult,
+    resolveVertexBatchEmbeddingLocation,
     vertexEmbeddingBatchCorrelationKey,
 } from './batch.js';
 
@@ -19,7 +20,7 @@ export const vertexEmbeddingBatchAdapter: EmbeddingBatchAdapter = {
                   model: profile.model,
                   inputFormat: profile.schema,
                   maxRows: profile.maxRows,
-                  location: profile.location === 'global' ? 'global' : location,
+                  location: resolveVertexBatchEmbeddingLocation(profile, location),
               }
             : undefined;
     },
