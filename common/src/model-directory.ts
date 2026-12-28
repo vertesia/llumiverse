@@ -701,7 +701,11 @@ function getOpenRouterReasoningEffortLevels(model: string, family: string): read
         case 'mistral':
             return getMistralModelKnowledge(model).reasoning_effort_levels;
         case 'kimi':
-            return isKimiVersionGte(model, 3, 0) ? ['none', 'low', 'high', 'max'] : undefined;
+            if (!isKimiVersionGte(model, 3, 0)) return undefined;
+            // K3.2 Flash always reasons and adds medium and xhigh.
+            // https://platform.kimi.ai/docs/guide/kimi-k3-2-flash-quickstart
+            if (/-flash(?:[-_.:]|$)/.test(model)) return ['low', 'medium', 'high', 'xhigh', 'max'];
+            return ['none', 'low', 'high', 'max'];
         case 'gemini':
             // Omni video models are chat models on OpenRouter, with two thinking levels.
             return isGeminiOmniVideoModel(model) ? ['low', 'high'] : undefined;
