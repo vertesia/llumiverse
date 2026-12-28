@@ -32,7 +32,8 @@ export class CompletionPartWriter {
     }
 
     private part(type: CompletionOutputPart['type'], delta: string): CompletionOutputPart {
-        if (type !== this.partType) {
+        // An empty delta, such as the one that opens a Claude message, is no output: it starts no part.
+        if (delta && type !== this.partType) {
             this.partType = type;
             this.index++;
         }

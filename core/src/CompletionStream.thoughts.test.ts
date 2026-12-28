@@ -392,6 +392,21 @@ describe('typed parts', () => {
         ]);
     });
 
+    it('numbers from 0 the first part that has text, after an empty delta of another type', async () => {
+        const chunks: CompletionResult[][] = [
+            [{ type: 'text', value: '' }],
+            [{ type: 'thoughts', value: 'why' }],
+            [{ type: 'text', value: 'Hello' }],
+        ];
+
+        await expect(collect(createStream('streaming', chunks))).resolves.toEqual(['why', '\nHello']);
+        await expect(collect(createStream('streaming', chunks).parts())).resolves.toEqual([
+            { type: 'reasoning', index: 0, delta: 'why' },
+            { type: 'reasoning', index: 0, delta: '\n' },
+            { type: 'text', index: 1, delta: 'Hello' },
+        ]);
+    });
+
     it('keeps yielding one empty string for an empty fallback completion, and no part', async () => {
         await expect(collect(createStream('fallback', []))).resolves.toEqual(['']);
         await expect(collect(createStream('fallback', []).parts())).resolves.toEqual([]);
