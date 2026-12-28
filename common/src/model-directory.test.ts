@@ -494,6 +494,8 @@ describe('central model directory', () => {
         ['mistralai/mistral-5-nano', ['low', 'high', 'max']],
         ['moonshotai/kimi-k3.1-pro', ['none', 'low', 'high', 'max']],
         ['moonshotai/kimi-k4', ['none', 'low', 'high', 'max']],
+        ['moonshotai/kimi-k3.2-flash', ['low', 'medium', 'high', 'xhigh', 'max']],
+        ['moonshotai/kimi-k3.2-flash-20261221', ['low', 'medium', 'high', 'xhigh', 'max']],
         ['moonshotai/kimi-k2.6', undefined],
         ['google/gemini-omni-1.2-flash', ['low', 'high']],
         ['qwen/qwen4-max', ['none', 'low', 'high', 'xhigh']],
