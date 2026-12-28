@@ -588,8 +588,32 @@ export interface ExecutionResponse<PromptT = unknown> extends Completion {
     chunks?: number;
 }
 
+/**
+ * One typed piece of a completion stream, read with {@link CompletionStream.parts}.
+ *
+ * - `text` and `reasoning` carry output. Joined in order, their deltas are the text the string iterator yields: the line
+ *   break it puts between the reasoning and the answer is the last delta of the reasoning. JSON is `text`, and so are the
+ *   placeholders of media results.
+ * - `notice` is a diagnostic of a stream that routes between models, such as the model it picked. It is not output.
+ * - `reset` says the output received so far was dropped and the stream starts again, for example on another model.
+ */
+export type CompletionStreamPart =
+    | {
+          type: 'text' | 'reasoning';
+          /** Position of the part, from 0. A new part starts when the type changes; numbering restarts after a `reset`. */
+          index: number;
+          delta: string;
+      }
+    | { type: 'notice'; message: string }
+    | { type: 'reset' };
+
 export interface CompletionStream<PromptT = unknown> extends AsyncIterable<string> {
     completion: ExecutionResponse<PromptT> | undefined;
+    /**
+     * Read the stream as typed parts instead of strings. A stream is read once, one way or the other. A stream without it
+     * does not tell reasoning from text: read it with `readCompletionStreamParts` of `@llumiverse/core`.
+     */
+    parts?(): AsyncIterable<CompletionStreamPart>;
     /** Cancel provider work and release the driver lease. */
     cancel(): Promise<void>;
 }

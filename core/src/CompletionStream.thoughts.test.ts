@@ -1,6 +1,10 @@
 import type {
     AIModel,
     Completion,
+    CompletionChunkObject,
+    CompletionResult,
+    CompletionStream,
+    CompletionStreamPart,
     DriverCompletionStream,
     DriverOptions,
     EmbeddingsOptions,
@@ -10,7 +14,8 @@ import type {
 } from '@llumiverse/common';
 import { LlumiverseError } from '@llumiverse/common';
 import { describe, expect, it, vi } from 'vitest';
-import { DefaultCompletionStream, FallbackCompletionStream } from './CompletionStream.js';
+import { DefaultCompletionStream, FallbackCompletionStream, leaseCompletionStream } from './CompletionStream.js';
+import { readCompletionStreamParts } from './completion-parts.js';
 import { AbstractDriver } from './Driver.js';
 
 class ThoughtsStreamDriver extends AbstractDriver<DriverOptions, string> {
@@ -298,5 +303,169 @@ describe('DefaultCompletionStream audio history', () => {
         expect(stream.completion?.token_usage?.prompt).toBe(10);
         expect(JSON.stringify(stream.completion?.prompt)).not.toContain('secret-audio');
         expect(JSON.stringify(stream.completion?.prompt)).toContain('[Audio file omitted from history]');
+    });
+});
+
+describe('typed parts', () => {
+    const image = 'data:image/png;base64,AAAA';
+    const providerChunks: CompletionResult[][] = [
+        [{ type: 'thoughts', value: 'first ' }],
+        [
+            { type: 'thoughts', value: 'thought' },
+            { type: 'text', value: 'Hello' },
+        ],
+        [{ type: 'text', value: '' }],
+        [{ type: 'text', value: ' world' }],
+        [{ type: 'image', value: image }],
+        [{ type: 'thoughts', value: 'again' }],
+        [{ type: 'json', value: { a: 1 } }],
+        [{ type: 'thoughts', value: 'last' }],
+        [{ type: 'video', value: 'gs://bucket/one.mp4' }],
+        [{ type: 'text', value: 'end' }],
+    ];
+    // What the string iterator yielded before parts() existed, chunk by chunk.
+    const streamedStrings = [
+        'first ',
+        'thought\nHello',
+        ' world',
+        '\n[Image: data:image...]\n',
+        'again',
+        '{"a":1}',
+        'last',
+        '\n[Video: gs://bucket/one.mp4]\n',
+        'end',
+    ];
+    const fallbackString =
+        'first thought\nHello world[Image: data:image...]again{"a":1}last[Video: gs://bucket/one.mp4]end';
+
+    function createStream(mode: 'streaming' | 'fallback', chunks: CompletionResult[][] = providerChunks) {
+        const driver = new ThoughtsStreamDriver({});
+        vi.spyOn(driver, 'requestTextCompletion').mockResolvedValue({ result: chunks.flat() });
+        vi.spyOn(driver, 'requestTextCompletionStream').mockResolvedValue({
+            async *[Symbol.asyncIterator]() {
+                // Drivers extend the results they are given, so each stream gets its own.
+                for (const result of structuredClone(chunks)) yield { result };
+            },
+        });
+        return mode === 'streaming'
+            ? new DefaultCompletionStream(driver, 'test', { model: 'test' })
+            : new FallbackCompletionStream(driver, 'test', { model: 'test' });
+    }
+
+    async function collect<T>(source: AsyncIterable<T>): Promise<T[]> {
+        const items: T[] = [];
+        for await (const item of source) items.push(item);
+        return items;
+    }
+
+    function joinDeltas(parts: CompletionStreamPart[]): string {
+        return parts.map((part) => ('delta' in part ? part.delta : '')).join('');
+    }
+
+    it.each([
+        ['streaming', streamedStrings],
+        ['fallback', [fallbackString]],
+    ] as const)('keeps the exact strings of the %s iterator', async (mode, expected) => {
+        await expect(collect(createStream(mode))).resolves.toEqual(expected);
+        await expect(collect(leaseCompletionStream(createStream(mode), () => undefined))).resolves.toEqual(expected);
+    });
+
+    it.each(['streaming', 'fallback'] as const)('carries the same text in the %s parts', async (mode) => {
+        const strings = await collect(createStream(mode));
+        const stream = createStream(mode);
+        const parts = await collect(stream.parts());
+
+        expect(joinDeltas(parts)).toBe(strings.join(''));
+        expect(parts.every((part) => 'delta' in part && part.delta)).toBe(true);
+        expect(stream.completion?.result.at(-1)).toEqual({ type: 'text', value: 'end' });
+    });
+
+    it('numbers a new part each time the type changes, and ends reasoning with the line break', async () => {
+        await expect(collect(createStream('streaming', providerChunks.slice(0, 6)).parts())).resolves.toEqual([
+            { type: 'reasoning', index: 0, delta: 'first ' },
+            { type: 'reasoning', index: 0, delta: 'thought' },
+            { type: 'reasoning', index: 0, delta: '\n' },
+            { type: 'text', index: 1, delta: 'Hello' },
+            { type: 'text', index: 1, delta: ' world' },
+            { type: 'text', index: 1, delta: '\n[Image: data:image...]\n' },
+            { type: 'reasoning', index: 2, delta: 'again' },
+        ]);
+    });
+
+    it('keeps yielding one empty string for an empty fallback completion, and no part', async () => {
+        await expect(collect(createStream('fallback', []))).resolves.toEqual(['']);
+        await expect(collect(createStream('fallback', []).parts())).resolves.toEqual([]);
+    });
+
+    it('keeps the strings of a driver that yields plain strings', async () => {
+        const chunks = [{ result: [{ type: 'thoughts', value: 'why' }] }, 'plain', 'text'];
+        const create = () => {
+            const driver = new ThoughtsStreamDriver({});
+            vi.spyOn(driver, 'requestTextCompletionStream').mockResolvedValue({
+                async *[Symbol.asyncIterator]() {
+                    for (const chunk of chunks) yield chunk as CompletionChunkObject;
+                },
+            });
+            return new DefaultCompletionStream(driver, 'test', { model: 'test' });
+        };
+
+        await expect(collect(create())).resolves.toEqual(['why', 'plain', 'text']);
+        await expect(collect(create().parts())).resolves.toEqual([
+            { type: 'reasoning', index: 0, delta: 'why' },
+            { type: 'text', index: 1, delta: 'plain' },
+            { type: 'text', index: 1, delta: 'text' },
+        ]);
+    });
+
+    it('forwards parts through the lease and releases it at the end', async () => {
+        const release = vi.fn();
+        const parts = await collect(
+            readCompletionStreamParts(leaseCompletionStream(createStream('streaming'), release)),
+        );
+
+        expect(parts[0]).toEqual({ type: 'reasoning', index: 0, delta: 'first ' });
+        expect(release).toHaveBeenCalled();
+    });
+
+    it('stops the provider stream when the reader of the parts stops', async () => {
+        const closed = vi.fn();
+        const driver = new ThoughtsStreamDriver({});
+        vi.spyOn(driver, 'requestTextCompletionStream').mockResolvedValue({
+            async *[Symbol.asyncIterator]() {
+                try {
+                    yield { result: [{ type: 'text', value: 'one' }] };
+                    yield { result: [{ type: 'text', value: 'two' }] };
+                } finally {
+                    closed();
+                }
+            },
+        });
+        const release = vi.fn();
+        const stream = leaseCompletionStream(new DefaultCompletionStream(driver, 'test', { model: 'test' }), release);
+        for await (const _part of readCompletionStreamParts(stream)) break;
+
+        expect(closed).toHaveBeenCalled();
+        expect(release).toHaveBeenCalled();
+    });
+
+    it('reads a stream once, as strings or as parts', async () => {
+        const stream = createStream('streaming');
+        await collect(stream.parts());
+        expect(() => stream[Symbol.asyncIterator]()).toThrow('can only be consumed once');
+    });
+
+    it('reads a stream without a typed view as one text part', async () => {
+        const stream: CompletionStream = {
+            completion: undefined,
+            cancel: async () => undefined,
+            async *[Symbol.asyncIterator]() {
+                yield 'a';
+                yield 'b';
+            },
+        };
+        await expect(collect(readCompletionStreamParts(stream))).resolves.toEqual([
+            { type: 'text', index: 0, delta: 'a' },
+            { type: 'text', index: 0, delta: 'b' },
+        ]);
     });
 });

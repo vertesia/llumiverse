@@ -2,6 +2,7 @@ import {
     type CompletionChunkObject,
     type CompletionResult,
     type CompletionStream,
+    type CompletionStreamPart,
     type DriverCompletionStream,
     type DriverOptions,
     type ExecutionOptions,
@@ -11,6 +12,12 @@ import {
     LlumiverseError,
     type ToolUse,
 } from '@llumiverse/common';
+import {
+    type CompletionOutputPart,
+    CompletionPartWriter,
+    joinPartDeltas,
+    readCompletionStreamParts,
+} from './completion-parts.js';
 import { stripAudioFromCompletion, stripAudioPayloads } from './conversation-utils.js';
 import type { AbstractDriver } from './Driver.js';
 import { DEFAULT_DRIVER_REQUEST_TIMEOUT_MS } from './http-agent.js';
@@ -85,18 +92,26 @@ abstract class ManagedCompletionStream<PromptT> implements CompletionStream<Prom
     completion: ExecutionResponse<PromptT> | undefined;
     protected readonly abortSignal: AbortSignal;
     private readonly abortController = new AbortController();
-    private activeIterator?: AsyncGenerator<string, void, unknown>;
+    private activeIterator?: AsyncGenerator<unknown, void, unknown>;
     private iteratorCreated = false;
     protected constructor() {
         this.abortSignal = this.abortController.signal;
     }
 
     [Symbol.asyncIterator](): AsyncIterator<string> {
+        return this.open((parts) => [joinPartDeltas(parts)]);
+    }
+
+    parts(): AsyncIterable<CompletionStreamPart> {
+        return { [Symbol.asyncIterator]: () => this.open((parts) => parts.filter((part) => part.delta)) };
+    }
+
+    private open<T>(view: (parts: CompletionOutputPart[]) => T[]): AsyncIterator<T> {
         if (this.iteratorCreated) {
             throw new Error('Completion stream can only be consumed once');
         }
         this.iteratorCreated = true;
-        const iterator = this.iterateWithCleanup();
+        const iterator = this.iterateWithCleanup(view);
         this.activeIterator = iterator;
         return {
             next: () => iterator.next(),
@@ -116,11 +131,14 @@ abstract class ManagedCompletionStream<PromptT> implements CompletionStream<Prom
         await this.activeIterator?.return?.();
     }
 
-    protected abstract iterate(): AsyncGenerator<string, void, unknown>;
+    /** Yields the parts of each provider chunk; the string iterator yields one string for each of these batches. */
+    protected abstract iterate(): AsyncGenerator<CompletionOutputPart[], void, unknown>;
 
-    private async *iterateWithCleanup(): AsyncGenerator<string, void, unknown> {
+    private async *iterateWithCleanup<T>(
+        view: (parts: CompletionOutputPart[]) => T[],
+    ): AsyncGenerator<T, void, unknown> {
         try {
-            yield* this.iterate();
+            for await (const parts of this.iterate()) yield* view(parts);
         } finally {
             this.activeIterator = undefined;
         }
@@ -128,7 +146,7 @@ abstract class ManagedCompletionStream<PromptT> implements CompletionStream<Prom
 }
 
 class LeasedCompletionStream<PromptT> implements CompletionStream<PromptT> {
-    private activeIterator?: AsyncIterator<string>;
+    private activeIterator?: AsyncIterator<unknown>;
     private iteratorCreated = false;
     private readonly lease: CompletionStreamLease;
     private abort?: () => void;
@@ -163,13 +181,21 @@ class LeasedCompletionStream<PromptT> implements CompletionStream<PromptT> {
     }
 
     [Symbol.asyncIterator](): AsyncIterator<string> {
+        return this.open(() => this.stream);
+    }
+
+    parts(): AsyncIterable<CompletionStreamPart> {
+        return { [Symbol.asyncIterator]: () => this.open(() => readCompletionStreamParts(this.stream)) };
+    }
+
+    private open<T>(view: () => AsyncIterable<T>): AsyncIterator<T> {
         if (this.iteratorCreated) {
             throw new Error('Completion stream can only be consumed once');
         }
         this.iteratorCreated = true;
-        let iterator: AsyncIterator<string>;
+        let iterator: AsyncIterator<T>;
         try {
-            iterator = this.stream[Symbol.asyncIterator]();
+            iterator = view()[Symbol.asyncIterator]();
         } catch (error: unknown) {
             void this.cancel().catch(() => {
                 /* iterator-creation cleanup best-effort */
@@ -489,7 +515,7 @@ export class DefaultCompletionStream<PromptT = unknown> extends ManagedCompletio
         let sourceIterator: AsyncIterator<CompletionChunkObject> | undefined;
         let stream: DriverCompletionStream | undefined;
         let streamCompleted = false;
-        let previousStreamedResultType: CompletionResult['type'] | undefined;
+        const partWriter = new CompletionPartWriter('\n');
 
         try {
             stream = await httpScope.run(() =>
@@ -510,7 +536,7 @@ export class DefaultCompletionStream<PromptT = unknown> extends ManagedCompletio
                 if (chunk) {
                     if (typeof chunk === 'string') {
                         this.chunks++;
-                        yield chunk;
+                        yield [partWriter.untyped(chunk)];
                     } else {
                         if (chunk.finish_reason) {
                             //Do not replace non-null values with null values
@@ -582,43 +608,16 @@ export class DefaultCompletionStream<PromptT = unknown> extends ManagedCompletio
                                 }
                             }
 
-                            // The async iterator is intentionally a flattened live-preview stream. It includes both
+                            // The string iterator is intentionally a flattened live preview. It includes both
                             // thoughts and answer content so long reasoning phases remain visibly active instead of
-                            // looking like a network stall. Canonical consumers must use `completion.result`, where
-                            // thoughts remain separately typed and are never merged into answer or structured output.
-                            const resultText = chunk.result
-                                .map((r) => {
-                                    const prefix =
-                                        previousStreamedResultType === 'thoughts' && r.type !== 'thoughts' ? '\n' : '';
-                                    previousStreamedResultType = r.type;
-                                    switch (r.type) {
-                                        case 'text':
-                                            return prefix + r.value;
-                                        case 'thoughts':
-                                            return r.value;
-                                        case 'json':
-                                            return JSON.stringify(r.value);
-                                        case 'image': {
-                                            const truncatedValue =
-                                                typeof r.value === 'string'
-                                                    ? r.value.slice(0, 10)
-                                                    : String(r.value).slice(0, 10);
-                                            return `\n[Image: ${truncatedValue}...]\n`;
-                                        }
-                                        case 'audio':
-                                        case 'video':
-                                            return `\n[${r.type === 'audio' ? 'Audio' : 'Video'}: ${r.value}]\n`;
-                                        default: {
-                                            const _exhaustive: never = r;
-                                            return String(_exhaustive);
-                                        }
-                                    }
-                                })
-                                .join('');
+                            // looking like a network stall. `parts()` keeps the two apart. Canonical consumers must
+                            // use `completion.result`, where thoughts remain separately typed and are never merged
+                            // into answer or structured output.
+                            const parts = partWriter.write(chunk.result);
 
-                            if (resultText) {
+                            if (parts.some((part) => part.delta)) {
                                 this.chunks++;
-                                yield resultText;
+                                yield parts;
                             }
                         }
                     }
@@ -753,34 +752,7 @@ export class FallbackCompletionStream<PromptT = unknown> extends ManagedCompleti
                 ? await this.execute(this.abortSignal)
                 : await this.driver._execute(this.prompt, this.options, this.abortSignal);
             // For fallback streaming, yield the text content but keep the original completion
-            let previousResultType: CompletionResult['type'] | undefined;
-            const content = completion.result
-                .map((r) => {
-                    const prefix = previousResultType === 'thoughts' && r.type !== 'thoughts' ? '\n' : '';
-                    previousResultType = r.type;
-                    switch (r.type) {
-                        case 'text':
-                            return prefix + r.value;
-                        case 'thoughts':
-                            return r.value;
-                        case 'json':
-                            return JSON.stringify(r.value);
-                        case 'image': {
-                            const truncatedValue =
-                                typeof r.value === 'string' ? r.value.slice(0, 10) : String(r.value).slice(0, 10);
-                            return `[Image: ${truncatedValue}...]`;
-                        }
-                        case 'audio':
-                        case 'video':
-                            return `[${r.type === 'audio' ? 'Audio' : 'Video'}: ${r.value}]`;
-                        default: {
-                            const _exhaustive: never = r;
-                            return String(_exhaustive);
-                        }
-                    }
-                })
-                .join('');
-            yield content;
+            yield new CompletionPartWriter('').write(completion.result);
             this.completion = stripAudioFromCompletion(completion); // Return the original completion with untouched CompletionResult[]
         } catch (error: unknown) {
             if (this.abortSignal.aborted) return;
