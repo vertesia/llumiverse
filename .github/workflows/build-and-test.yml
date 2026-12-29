@@ -90,14 +90,14 @@ jobs:
       # The job signs in to the development accounts. Their identities may only list and call models in the accounts that
       # pay for the inference, and trust the jobs of the `build` environment only.
       - name: Authenticate with Google Cloud
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         id: gauth
         with:
           project_id: "dengenlabs"
           workload_identity_provider: "projects/459890106672/locations/global/workloadIdentityPools/github-actions/providers/github"
 
       - name: Sign in to the AWS development account
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           audience: sts.amazonaws.com
           role-to-assume: arn:aws:iam::058264435358:role/llumiverse-ci
@@ -105,7 +105,7 @@ jobs:
           aws-region: us-east-1
 
       - name: Assume the Bedrock role of the AWS production account
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: arn:aws:iam::381492301031:role/llumiverse-ci-bedrock
           role-chaining: true
@@ -145,7 +145,7 @@ jobs:
     steps:
       - name: Generate composableai dispatch token
         id: composableai-dispatch-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.APP_VERTESIA_SUBMODULE_SYNC_CLIENT_ID }}
           private-key: ${{ secrets.APP_VERTESIA_SUBMODULE_SYNC_PEM }}
