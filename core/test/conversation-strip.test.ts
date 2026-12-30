@@ -1492,3 +1492,124 @@ describe('stripHeartbeatsFromConversation', () => {
         expect(result.content[2].text).toBe('some text</heartbeat>');
     });
 });
+
+describe('truncateLargeTextInConversation — JSON-encoded tool call arguments', () => {
+    test('preserves valid JSON for OpenAI Responses function_call arguments exceeding textMaxTokens', () => {
+        const longScript = `#!/usr/bin/env python3\n${'print("hello world")\n'.repeat(100)}`;
+        const input = [
+            {
+                type: 'function_call',
+                call_id: 'call_abc123',
+                name: 'write_artifact',
+                arguments: JSON.stringify({
+                    name: 'build_payroll.py',
+                    type: 'script',
+                    content: longScript,
+                }),
+            },
+        ];
+
+        // 100 tokens * 4 chars = 400 chars (well below the ~2.2 KB JSON payload)
+        const result = truncateLargeTextInConversation(input, { textMaxTokens: 100 }) as Array<{
+            type: string;
+            call_id: string;
+            name: string;
+            arguments: string;
+        }>;
+
+        expect(result).toHaveLength(1);
+        expect(result[0].call_id).toBe('call_abc123');
+        expect(result[0].name).toBe('write_artifact');
+
+        // Must remain valid JSON so strict Responses APIs (e.g. Vertex Meta) accept replay
+        const parsed = JSON.parse(result[0].arguments) as { name: string; type: string; content: string };
+        expect(parsed.name).toBe('build_payroll.py');
+        expect(parsed.type).toBe('script');
+        expect(parsed.content).toContain('[Content truncated - exceeded token limit]');
+        expect(parsed.content.length).toBeLessThan(longScript.length);
+    });
+
+    test('preserves valid JSON for OpenAI Chat Completions tool_calls[].function.arguments', () => {
+        const longContent = 'line of code\n'.repeat(150);
+        const input = {
+            messages: [
+                {
+                    role: 'assistant',
+                    content: null,
+                    tool_calls: [
+                        {
+                            id: 'call_chat_1',
+                            type: 'function',
+                            function: {
+                                name: 'write_artifact',
+                                arguments: JSON.stringify({ name: 'report.py', content: longContent }),
+                            },
+                        },
+                    ],
+                },
+            ],
+        };
+
+        const result = truncateLargeTextInConversation(input, { textMaxTokens: 100 }) as Tree;
+        const argsStr = result.messages[0].tool_calls[0].function.arguments as string;
+        const parsed = JSON.parse(argsStr) as { name: string; content: string };
+        expect(parsed.name).toBe('report.py');
+        expect(parsed.content).toContain('[Content truncated - exceeded token limit]');
+    });
+
+    test('preserves valid JSON for OpenAI Responses mcp_call arguments', () => {
+        const input = [
+            {
+                type: 'mcp_call',
+                id: 'mcp_1',
+                server_label: 'docs',
+                name: 'save_doc',
+                arguments: JSON.stringify({ title: 'Memo', body: 'A'.repeat(1000) }),
+            },
+        ];
+
+        const result = truncateLargeTextInConversation(input, { textMaxTokens: 50 }) as Array<{
+            arguments: string;
+        }>;
+        const parsed = JSON.parse(result[0].arguments) as { title: string; body: string };
+        expect(parsed.title).toBe('Memo');
+        expect(parsed.body).toContain('[Content truncated - exceeded token limit]');
+    });
+
+    test('keeps valid JSON when JSON escaping pushes raw arguments over maxChars while inner values fit', () => {
+        // 120 newlines -> raw string is 120 chars (<= 200), but JSON-encoded is ~280 chars (> 200)
+        const content = '"\n'.repeat(80);
+        const input = [
+            {
+                type: 'function_call',
+                call_id: 'call_escape',
+                name: 'write_artifact',
+                arguments: JSON.stringify({ name: 'a.txt', content }),
+            },
+        ];
+
+        const result = truncateLargeTextInConversation(input, { textMaxTokens: 50 }) as Array<{
+            arguments: string;
+        }>;
+        const parsed = JSON.parse(result[0].arguments) as { name: string; content: string };
+        expect(parsed.name).toBe('a.txt');
+        expect(parsed.content).toBe(content);
+    });
+
+    test('leaves unparseable oversized arguments untouched rather than appending raw truncation text', () => {
+        const malformed = `{"name":"x","content":"${'a'.repeat(500)}`;
+        const input = [
+            {
+                type: 'function_call',
+                call_id: 'call_bad',
+                name: 'write_artifact',
+                arguments: malformed,
+            },
+        ];
+
+        const result = truncateLargeTextInConversation(input, { textMaxTokens: 50 }) as Array<{
+            arguments: string;
+        }>;
+        expect(result[0].arguments).toBe(malformed);
+    });
+});

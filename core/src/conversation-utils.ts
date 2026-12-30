@@ -709,11 +709,15 @@ function truncateLargeTextInternal(
         if (shouldPreserveMediaPayload(obj)) {
             return obj;
         }
+        const record = obj as Record<string, unknown>;
+        const carriesJsonArgs = isToolCallArgumentsCarrier(record);
         const result: Record<string, unknown> = {};
-        for (const [key, value] of Object.entries(obj)) {
+        for (const [key, value] of Object.entries(record)) {
             // Preserve metadata without truncation
             if (key === META_KEY || isProtocolIdentifierField(key)) {
                 result[key] = value;
+            } else if (carriesJsonArgs && key === 'arguments' && typeof value === 'string') {
+                result[key] = truncateSerializedJsonArguments(value, maxChars, preserveSubtree);
             } else {
                 result[key] = truncateLargeTextInternal(value, maxChars, preserveSubtree);
             }
@@ -722,6 +726,37 @@ function truncateLargeTextInternal(
     }
 
     return obj;
+}
+
+/**
+ * OpenAI Responses (`function_call`, `mcp_call`) and Chat Completions (`tool_calls[].function`)
+ * store tool call `arguments` as a JSON-encoded string. Raw-slicing that string leaves unclosed
+ * quotes/braces and literal newlines, which strict endpoints (e.g. Vertex Meta Responses API)
+ * reject with `400 \`arguments\` must be valid JSON` on replay.
+ */
+function isToolCallArgumentsCarrier(record: Record<string, unknown>): boolean {
+    return (
+        typeof record.arguments === 'string' &&
+        (record.type === 'function_call' || record.type === 'mcp_call' || typeof record.name === 'string')
+    );
+}
+
+function truncateSerializedJsonArguments(
+    raw: string,
+    maxChars: number,
+    preserveSubtree?: (value: unknown) => boolean,
+): string {
+    if (raw.length <= maxChars) {
+        return raw;
+    }
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        const truncated = truncateLargeTextInternal(parsed, maxChars, preserveSubtree);
+        return JSON.stringify(truncated);
+    } catch {
+        // Not valid JSON already; leave untouched rather than appending a raw marker that corrupts structure.
+        return raw;
+    }
 }
 
 const PROTOCOL_IDENTIFIER_FIELDS = new Set([
