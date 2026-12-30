@@ -149,7 +149,7 @@ export const ProviderList: Record<Providers, ProviderParams> = {
     },
     xai: {
         id: Providers.xai,
-        name: 'xAI (Grok)',
+        name: 'SpaceX AI',
         requiresApiKey: true,
         requiresEndpointUrl: false,
         supportSearch: false,
