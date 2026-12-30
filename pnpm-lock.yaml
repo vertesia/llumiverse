@@ -222,7 +222,7 @@ importers:
         specifier: 2.6.11
         version: 2.6.11
       turbo:
-        specifier: ^2.11.15
+        specifier: ^2.11.17
         version: 2.11.17
       typescript:
         specifier: 'catalog:'
@@ -241,8 +241,8 @@ importers:
         specifier: ^24.19.5
         version: 24.19.5
       rimraf:
-        specifier: ^6.1.5
-        version: 6.1.5
+        specifier: ^6.1.6
+        version: 6.1.6
       typescript:
         specifier: 'catalog:'
         version: 7.1.2
@@ -268,8 +268,8 @@ importers:
         specifier: ^3.15.0
         version: 3.15.0
       lru-cache:
-        specifier: ^11.6.0
-        version: 11.6.0
+        specifier: ^11.6.6
+        version: 11.6.8
       undici:
         specifier: ^7.30.5
         version: 7.30.5
@@ -278,8 +278,8 @@ importers:
         specifier: ^1.6.0
         version: 1.6.0
       rimraf:
-        specifier: ^6.1.5
-        version: 6.1.5
+        specifier: ^6.1.6
+        version: 6.1.6
       typescript:
         specifier: 'catalog:'
         version: 7.1.2
@@ -347,11 +347,11 @@ importers:
         specifier: workspace:*
         version: link:../core
       '@mistralai/mistralai':
-        specifier: ^4.1.0
-        version: 4.1.0(@aws-sdk/client-s3@3.1194.0)(@azure/identity@4.14.1)(@azure/storage-blob@12.27.0)(@opentelemetry/api@1.9.1)
+        specifier: ^4.3.0
+        version: 4.3.0(@aws-sdk/client-s3@3.1194.0)(@azure/identity@4.14.1)(@azure/storage-blob@12.27.0)(@opentelemetry/api@1.9.1)
       '@openrouter/sdk':
-        specifier: ^1.5.244
-        version: 1.5.264
+        specifier: ^1.5.283
+        version: 1.5.290
       '@vertesia/api-fetch-client':
         specifier: ^1.6.0
         version: 1.6.0
@@ -365,8 +365,8 @@ importers:
         specifier: ^1.6.0
         version: 1.6.0
       lru-cache:
-        specifier: ^11.6.0
-        version: 11.6.0
+        specifier: ^11.6.6
+        version: 11.6.8
       node-web-stream-adapters:
         specifier: ^0.2.1
         version: 0.2.1
@@ -387,8 +387,8 @@ importers:
         specifier: ^18.0.10
         version: 18.0.10
       rimraf:
-        specifier: ^6.1.5
-        version: 6.1.5
+        specifier: ^6.1.6
+        version: 6.1.6
       typescript:
         specifier: 'catalog:'
         version: 7.1.2
@@ -409,8 +409,8 @@ importers:
         version: 18.0.10
     devDependencies:
       rimraf:
-        specifier: ^6.1.5
-        version: 6.1.5
+        specifier: ^6.1.6
+        version: 6.1.6
       typescript:
         specifier: 'catalog:'
         version: 7.1.2
@@ -778,8 +778,8 @@ packages:
   '@js-sdsl/ordered-map@4.4.2':
     resolution: {integrity: sha512-iUKgm52T8HOE/makSxjqoWhe95ZJA1/G1sYsGev2JDKUSS14KAgg1LHb+Ba+IPow0xflbnSkOsZcO08C7w1gYw==}
 
-  '@mistralai/mistralai@4.1.0':
-    resolution: {integrity: sha512-07Ys68l6MtnTZrfJzyh1PIFdUz7hZkUeNGhljmIIYZCwSHVzyDrfW0KOPMiPvLf7J60sWmjKhH1Tvb29M9O7uw==}
+  '@mistralai/mistralai@4.3.0':
+    resolution: {integrity: sha512-EyIV5ug+kNjlwR8XkGAWdFRn1rGfYG8PCup40kKHrCNTSi7Pj3h6WaB/fFjfZINiXbjtw8ukVLrX4tJYfOFwLA==}
     peerDependencies:
       '@aws-sdk/client-s3': ^3.300.0
       '@azure/identity': ^4.0.0
@@ -832,8 +832,8 @@ packages:
   '@nodable/entities@3.1.0':
     resolution: {integrity: sha512-LsS/DjHr+uDM647Gru/cA8+J3a3HfhttwCKLyuoyN7yXTFCxKBtSgMQBvrW9yNPa2/zDRUNuGPaH5QUFoa4arQ==}
 
-  '@openrouter/sdk@1.5.264':
-    resolution: {integrity: sha512-92c7SuVYEiGRtkPmvI1jChgjNXkvuCkrWzgKeewgSEjyflU68qLhSdEeEHPROmNuHXK2pYeACtJ2Kmn2PLdU8A==}
+  '@openrouter/sdk@1.5.290':
+    resolution: {integrity: sha512-23v8NeQZPpG7U6HCmzv9nMlHB/MQfQj2rTw98gbRSjOOV5GKrqUVEaQL5jq4bDbd7AQA0c3SYhns47fftIU3Wg==}
 
   '@opentelemetry/api@1.9.1':
     resolution: {integrity: sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q==}
@@ -1825,8 +1825,8 @@ packages:
   long@5.3.2:
     resolution: {integrity: sha512-mNAgZ1GmyNhD7AuqnTG3/VQ26o760+ZYBPKjPvugO8+nLbYfX6TVpJPseBvopbdY+qpZ/lKUnmEc1LeZYS3QAA==}
 
-  lru-cache@11.6.0:
-    resolution: {integrity: sha512-YkzBl7mf6lJnQyG73hQg/cP4ScPVne3glI5MWlBRdHawpugolNHSQE6hQQ98JhSLldiMpC0JC38DUgZsKqXrDQ==}
+  lru-cache@11.6.8:
+    resolution: {integrity: sha512-i5hM0ZXY5JtjWdztpdosleuUR+K6aeGoSVFH/Z7lDjIqUnnBtE/2HtDUvlunLvWM1o/iGRUmjzV6mN1iDgtCyA==}
     engines: {node: 20 || >=22}
 
   magic-string@1.4.5:
@@ -2041,8 +2041,8 @@ packages:
     resolution: {integrity: sha512-XQBQ3I8W1Cge0Seh+6gjj03LbmRFWuoszgK9ooCpwYIrhhoO80pfq4cUkU5DkknwfOfFteRwlZ56PYOGYyFWdg==}
     engines: {node: '>= 4'}
 
-  rimraf@6.1.5:
-    resolution: {integrity: sha512-gcNfGUwu0LdM82sEP6J43BqBEtmPXbUEFRqLx44N5QuWI/juZWh78V6op/0LAO0oEZF11+4niWgJqpzKdmpQVw==}
+  rimraf@6.1.6:
+    resolution: {integrity: sha512-pM3zwgzD1R0teSBwc/fPtyCmfdrU/xz6eS/3zK0obbTmDV1Pg50ep2qnSiXO4On71AMBgsSSrnET5U12OtYdlw==}
     engines: {node: 20 || >=22}
     hasBin: true
 
@@ -2966,7 +2966,7 @@ snapshots:
 
   '@js-sdsl/ordered-map@4.4.2': {}
 
-  '@mistralai/mistralai@4.1.0(@aws-sdk/client-s3@3.1194.0)(@azure/identity@4.14.1)(@azure/storage-blob@12.27.0)(@opentelemetry/api@1.9.1)':
+  '@mistralai/mistralai@4.3.0(@aws-sdk/client-s3@3.1194.0)(@azure/identity@4.14.1)(@azure/storage-blob@12.27.0)(@opentelemetry/api@1.9.1)':
     dependencies:
       '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7)
       '@opentelemetry/semantic-conventions': 1.43.0
@@ -3008,7 +3008,7 @@ snapshots:
 
   '@nodable/entities@3.1.0': {}
 
-  '@openrouter/sdk@1.5.264':
+  '@openrouter/sdk@1.5.290':
     dependencies:
       zod: 4.6.7
 
@@ -3887,7 +3887,7 @@ snapshots:
 
   long@5.3.2: {}
 
-  lru-cache@11.6.0: {}
+  lru-cache@11.6.8: {}
 
   magic-string@1.4.5:
     dependencies:
@@ -4066,7 +4066,7 @@ snapshots:
 
   retry@0.13.1: {}
 
-  rimraf@6.1.5:
+  rimraf@6.1.6:
     dependencies:
       glob: 15.0.9
       package-json-from-dist: 1.0.1
