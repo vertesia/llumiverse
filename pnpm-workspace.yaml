@@ -87,7 +87,8 @@ overrides:
   # GHSA-fph4-wmhf-6fwf, GHSA-jqff-g426-hqxp, GHSA-qw65-cvwx-89v3, GHSA-58mr-gqgx-xq4g,
   # GHSA-w74x-v6f9-j3xg, GHSA-wjr9-j795-jxcr, GHSA-333x-w4r6-6crp, and GHSA-xhq7-xmqj-769h.
   "fast-uri@>=3.0.0 <3.1.9": 3.1.9
-  "@grpc/grpc-js@>=1.14.0 <1.14.5": 1.14.5
+  # GHSA-f596-whhp-79r4: fixed in 1.14.6 and 1.13.7.
+  "@grpc/grpc-js@>=1.14.0 <1.14.6": 1.14.6
   # GHSA-2v37-7h3g-55p8: zero-sized custom generators can loop indefinitely.
   "nanoid@<3.3.17": 3.3.18
   # GHSA-ghv9-86vm-4v8m: command injection on Windows when spawning batch files. Stays on the 7.x
@@ -112,7 +113,8 @@ overrides:
   # Only rimraf and glob consume them here, through glob()/globSync() and minimatch(), which
   # glob 14 and minimatch 11 keep; their removals (makeRe, AST, Pattern#isRegExp) are unused.
   # GHSA-3924-r96c-gp9w: a __proto__ pattern bypasses the shared matcher cache's weighting, fixed in 11.0.10.
-  "minimatch@<11.0.10": ^11.0.10
+  # GHSA-p9q2-3w37-w9wr: superlinear compile time in mergeRows, fixed in 11.0.25.
+  "minimatch@<11.0.25": ^11.0.25
   "glob@>=9.0.0 <14.0.6": ^14.0.6
   # GHSA-qv5m-9pm6-hqp3 (WebSocket-upgrade ECONNRESET crash) and GHSA-jpvv-r467-5p4w (backslash path
   # separator bypassing proxy path rules). Reached via @modelcontextprotocol/sdk.
