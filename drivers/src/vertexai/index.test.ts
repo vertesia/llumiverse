@@ -1,4 +1,5 @@
 import type { GoogleGenAI, Model } from '@google/genai';
+import { OAuth2Client } from 'google-auth-library';
 import { describe, expect, it } from 'vitest';
 import { VertexAIDriver } from './index.js';
 
@@ -295,5 +296,31 @@ describe('VertexAIDriver formatDebugPrompt', () => {
             { type: 'message' as const, role: 'user' as const, content: [{ type: 'input_text' as const, text: 'hi' }] },
         ];
         expect(new TestVertexAIDriver().formatDebugPrompt(prompt)).toEqual(prompt);
+    });
+});
+
+describe('VertexAIDriver regional gRPC clients', () => {
+    // An auth client given up front: building the gRPC clients must not look for credentials.
+    // The clients connect lazily, so nothing here opens a channel.
+    // The gax `apiEndpoint` getter reports the default host; the one the channel uses is `servicePath`.
+    const hostOf = (client: object) => (client as { _opts: { servicePath: string } })._opts.servicePath;
+    const driverIn = (region: string) =>
+        new VertexAIDriver({ project: 'test-project', region, googleAuthOptions: { authClient: new OAuth2Client() } });
+
+    it.each([
+        ['us-central1', 'us-central1-aiplatform.googleapis.com'],
+        ['global', 'aiplatform.googleapis.com'],
+        ['us', 'aiplatform.us.rep.googleapis.com'],
+        ['eu', 'aiplatform.eu.rep.googleapis.com'],
+    ])('reach the %s location on %s', async (region, host) => {
+        const driver = driverIn(region);
+        expect(hostOf(await driver.getAIPlatformClient())).toBe(host);
+        expect(hostOf(await driver.getModelGardenClient())).toBe(host);
+        expect(hostOf(await driver.getPredictionServiceClient())).toBe(host);
+    });
+
+    it('keeps the Imagen client on us-central1 whatever the region', async () => {
+        const driver = driverIn('eu');
+        expect(hostOf(await driver.getImagenClient())).toBe('us-central1-aiplatform.googleapis.com');
     });
 });

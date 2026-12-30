@@ -443,7 +443,7 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
             const authClient = await this.getAuthClient();
             this.aiplatform = new v1beta1.ModelServiceClient({
                 projectId: this.options.project,
-                apiEndpoint: `${this.options.region}-${API_BASE_PATH}`,
+                apiEndpoint: getVertexApiHost(this.options.region),
                 authClient,
             });
         }
@@ -456,7 +456,7 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
             const authClient = await this.getAuthClient();
             this.modelGarden = new v1beta1.ModelGardenServiceClient({
                 projectId: this.options.project,
-                apiEndpoint: `${this.options.region}-${API_BASE_PATH}`,
+                apiEndpoint: getVertexApiHost(this.options.region),
                 authClient,
             });
         }
@@ -483,7 +483,7 @@ export class VertexAIDriver extends AbstractDriver<VertexAIDriverOptions, Vertex
             const authClient = await this.getAuthClient();
             this.predictionClient = new PredictionServiceClient({
                 projectId: this.options.project,
-                apiEndpoint: `${this.options.region}-${API_BASE_PATH}`,
+                apiEndpoint: getVertexApiHost(this.options.region),
                 authClient,
             });
         }
