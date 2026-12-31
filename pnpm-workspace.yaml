@@ -95,7 +95,9 @@ overrides:
   # line: 8.x is ESM-only and needs Node 22.13.
   "cross-spawn@>=7.0.0 <7.1.0": 7.1.2
   # GHSA-37g9-w4hg-h9qr: memory exhaustion from automatic pong responses to a ping flood (openai > ws).
-  "ws@>=8.0.0 <8.23.0": 8.23.1
+  # GHSA-rx28-c24h-x234 (memory exhaustion from retained backing buffers) and GHSA-w7p6-25gg-jppr (uncaught
+  # TypeError on malformed frames), both fixed in 8.23.2.
+  "ws@>=8.0.0 <8.23.2": 8.23.2
   # GHSA path traversal in sourceMappingURL auto-loading. Reached via vitest > vite > postcss.
   "postcss@<8.5.18": ^8.5.18
   # GHSA-vr58-973w-rrxh (unbounded recursion in Any.fromObject) and GHSA-85hq-9rm8-3w8q (malformed input
@@ -115,7 +117,11 @@ overrides:
   # GHSA-3924-r96c-gp9w: a __proto__ pattern bypasses the shared matcher cache's weighting, fixed in 11.0.10.
   # GHSA-p9q2-3w37-w9wr: superlinear compile time in mergeRows, fixed in 11.0.25.
   "minimatch@<11.0.25": ^11.0.25
-  "glob@>=9.0.0 <14.0.6": ^14.0.6
+  # GHSA-ph72-6qx5-m2gq: an ignore pattern built from an unescaped directory name leaks children; every
+  # release from 10.4.0 through 15.0.4 is affected, so 14.x has no fix and the floor moves to 15.0.5, which also
+  # covers GHSA-c2rc-mfgr-7g6v and GHSA-hp5p-9wvv-f553. glob 15 removes only the stream APIs (globStream,
+  # Glob#stream) and needs Node 20+; every consumer calls glob()/globSync()/hasMagic() or Glob#patterns; none streams.
+  "glob@>=9.0.0 <15.0.5": ^15.0.5
   # GHSA-qv5m-9pm6-hqp3 (WebSocket-upgrade ECONNRESET crash) and GHSA-jpvv-r467-5p4w (backslash path
   # separator bypassing proxy path rules). Reached via @modelcontextprotocol/sdk.
   "@hono/node-server@>=2.0.0 <2.1.6": 2.1.6
