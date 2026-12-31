@@ -97,7 +97,7 @@ overrides:
   # GHSA-37g9-w4hg-h9qr: memory exhaustion from automatic pong responses to a ping flood (openai > ws).
   # GHSA-rx28-c24h-x234 (memory exhaustion from retained backing buffers) and GHSA-w7p6-25gg-jppr (uncaught
   # TypeError on malformed frames), both fixed in 8.23.2.
-  "ws@>=8.0.0 <8.23.2": 8.23.2
+  "ws@>=8.0.0 <8.23.2": 8.23.4
   # GHSA path traversal in sourceMappingURL auto-loading. Reached via vitest > vite > postcss.
   "postcss@<8.5.18": ^8.5.18
   # GHSA-vr58-973w-rrxh (unbounded recursion in Any.fromObject) and GHSA-85hq-9rm8-3w8q (malformed input
