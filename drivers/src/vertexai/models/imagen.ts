@@ -352,8 +352,6 @@ export class ImagenModelDefinition {
             prompt.negativePrompt = negative.join(', ');
         }
 
-        console.log(prompt);
-
         return prompt;
     }
 

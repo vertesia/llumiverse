@@ -137,7 +137,6 @@ async function backgroundRemovalPayload(prompt: NovaMessagesPrompt): Promise<Nov
             image: image.source.bytes,
         },
     };
-    console.log(payload);
 
     return payload;
 }
