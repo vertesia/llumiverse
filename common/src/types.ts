@@ -772,6 +772,12 @@ export interface ExecutionOptionsBase extends PromptOptions {
 
 export interface ExecutionOptions extends ExecutionOptionsBase {
     /**
+     * Whether the provider may keep the request and its response, to read them back later. Only the Responses API takes
+     * it (as `store`), where providers keep them by default. `false` opts out, even against an `extra_body`.
+     * It does not change what a provider keeps for other reasons, such as monitoring for abuse.
+     */
+    store_response?: boolean;
+    /**
      * Provider output prefix for generated media. This is prepared internally and is intentionally
      * absent from StatelessExecutionOptions so API callers cannot select an arbitrary bucket.
      * Gemini Omni video requires it. Gemini image models write their images under it when it is set, and

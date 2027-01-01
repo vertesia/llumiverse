@@ -373,7 +373,7 @@ function buildPolicyResponsesRequest<RequestT extends OpenAI.Responses.ResponseC
     const policy = driver.responsesPolicy;
     const policyBody = policy?.requestBody?.(options);
     const merged = mergeOpenAIExtraBody(
-        request,
+        options.store_response === undefined ? request : { ...request, store: options.store_response },
         policyBody ? { ...policyBody, ...extraBody } : extraBody,
         driver.logger,
         options.model,
