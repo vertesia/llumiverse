@@ -56,7 +56,7 @@ overrides:
   # GHSA-37g9-w4hg-h9qr: memory exhaustion from automatic pong responses to a ping flood (openai > ws).
   # GHSA-rx28-c24h-x234 (memory exhaustion from retained backing buffers) and GHSA-w7p6-25gg-jppr (uncaught
   # TypeError on malformed frames), both fixed in 8.23.2.
-  "ws@>=8.0.0 <8.23.2": 8.23.2
+  "ws@>=8.0.0 <8.23.2": 8.23.4
   # Vite and launch-editor Windows disclosure and command execution advisories, and GHSA-p4f5-76q4-ffq7:
   # remote code execution through a network-exposed dev server, fixed in 8.3.7.
   vite: "~8.3.8"
