@@ -1,6 +1,6 @@
 {
     "name": "@llumiverse/common",
-    "version": "1.8.0-dev.20270102.022402Z",
+    "version": "1.8.0-dev.20270102.023657Z",
     "type": "module",
     "description": "Public types, enums and options used by Llumiverse API.",
     "files": [
@@ -66,9 +66,9 @@
         "typescript": "catalog:",
         "vitest": "catalog:"
     },
-    "gitHead": "4c917acad5898b532642bd829bfbe7962a02cc86",
+    "gitHead": "610e0e164b613dff39192c92e8afca2652cf5f8b",
     "releaseIdentity": {
-        "source_sha": "4c917acad5898b532642bd829bfbe7962a02cc86",
+        "source_sha": "610e0e164b613dff39192c92e8afca2652cf5f8b",
         "dependency_sha": "",
         "lock_sha256": "8145541ed94c113836fa6c240bda4296f7e4832e84919c94c84c0d09a66991ca"
     }
